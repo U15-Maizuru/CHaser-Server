@@ -28,7 +28,7 @@ describe('isPairingManual', () => {
     expect(isPairingManual(def())).toBe(false);
   });
 
-  it('トーナメントの並び (bracket.slots) を持てば手動', () => {
+  it('決勝トーナメントの並び (bracket.slots) を持てば手動', () => {
     const slots = people(8).map(p => p.id);
     expect(isPairingManual(def({ bracket: { size: 8, slots } }))).toBe(true);
   });
@@ -37,6 +37,9 @@ describe('isPairingManual', () => {
     expect(isPairingManual(def({ schedule: { pairs: [['p1', 'p2']] } }))).toBe(true);
   });
 
+  it('予選リーグの振り分け (participant.group) を持てば手動', () => {
+    expect(isPairingManual(def({ participants: people(8, { group: 0 }) }))).toBe(true);
+  });
 });
 
 describe('shuffledSeedOrder', () => {
