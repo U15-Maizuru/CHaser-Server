@@ -1,7 +1,7 @@
 import type { WebSocket } from 'ws';
 import type { RoomManager } from '../RoomManager.js';
 import type { ManualClient } from '../clients/ManualClient.js';
-import type { FrontendMessage } from '@u15/ws-types';
+import { isReplaySpeed, type FrontendMessage } from '@u15/ws-types';
 
 export interface GameMessageDispatchDeps {
   getRoomManualClients: (roomId: string) => Map<0 | 1, ManualClient> | undefined;
@@ -84,6 +84,29 @@ export class GameMessageDispatch {
       case 'request_next_round':
         this.deps.getRoomManualClients(roomId)?.clear();
         manager.requestNextRound().catch((e) => this.deps.sendError(ws, `次試合の開始に失敗しました: ${(e as Error).message}`));
+        break;
+      case 'replay_load': {
+        const reason = manager.openReplay(msg.payload.file);
+        if (reason) this.deps.sendError(ws, reason);
+        break;
+      }
+      case 'replay_play':
+        manager.replay.play();
+        break;
+      case 'replay_pause':
+        manager.replay.pause();
+        break;
+      case 'replay_step':
+        manager.replay.step(Number(msg.payload.delta) || 0);
+        break;
+      case 'replay_seek':
+        manager.replay.seek(Number(msg.payload.index) || 0);
+        break;
+      case 'replay_set_speed':
+        if (isReplaySpeed(msg.payload.speed)) manager.replay.setSpeed(msg.payload.speed);
+        break;
+      case 'replay_close':
+        manager.replay.close();
         break;
       case 'manual_action': {
         const mc = this.deps.getRoomManualClients(roomId)?.get(msg.payload.slot);

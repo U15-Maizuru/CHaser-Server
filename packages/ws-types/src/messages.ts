@@ -1,5 +1,5 @@
 // WebSocket でやりとりするメッセージの union。
-// protocol.ts の型を参照するので、依存の順は protocol → messages。
+// protocol.ts / replay.ts の型を参照するので、依存の順は protocol → replay → messages。
 
 import type {
   ClientType,
@@ -13,6 +13,7 @@ import type {
   ServerStatusPayload,
   TurnStartPayload,
 } from './protocol.js';
+import type { ReplaySpeed, ReplayStatePayload } from './replay.js';
 
 // --- Commands (Frontend → Backend) ---
 
@@ -41,6 +42,17 @@ export type FrontendMessage =
   | { type: 'set_dark_mode';     payload: { enabled: boolean } }
   | { type: 'set_display_prefs'; payload: Partial<DisplayPrefs> }
   | { type: 'manual_action';     payload: { slot: 0 | 1; action: number; rote: number } }
+  // --- リプレイ (観戦画面に盤面を出す。操作は別の窓から送る) ---
+  /** 保存されたゲームを開く。対戦中は断られる */
+  | { type: 'replay_load';       payload: { file: string } }
+  | { type: 'replay_play' }
+  | { type: 'replay_pause' }
+  /** delta 手ぶん動く (負ならコマ戻し)。再生中なら止まる */
+  | { type: 'replay_step';       payload: { delta: number } }
+  | { type: 'replay_seek';       payload: { index: number } }
+  | { type: 'replay_set_speed';  payload: { speed: ReplaySpeed } }
+  /** リプレイを閉じて観戦画面を元に戻す */
+  | { type: 'replay_close' }
   | { type: 'create_room' }
   | { type: 'join_room';         payload: { roomId: string } }
   | { type: 'list_rooms' }
@@ -62,4 +74,6 @@ export type WsMessage =
   | { type: 'score_update';  payload: ScoreData }
   | { type: 'game_end';      payload: GameEndPayload }
   | { type: 'server_status'; payload: ServerStatusPayload }
-  | { type: 'manual_request'; payload: { slot: 0 | 1; aroundData: number[] } };
+  | { type: 'manual_request'; payload: { slot: 0 | 1; aroundData: number[] } }
+  /** 順序の約束: 同じ操作で盤面も動くときは replay_state → game_state → game_end の順で届く */
+  | { type: 'replay_state';     payload: ReplayStatePayload };

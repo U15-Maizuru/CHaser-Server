@@ -53,7 +53,7 @@ function loadUrl(win: BrowserWindow, search: string): void {
 // `mode` は URL のクエリとしてフロントエンドへ渡り、apps/frontend/src/App.tsx が
 // これを見て画面を出し分ける。E2E も `url().includes('mode=...')` でウィンドウを
 // 特定しているので、値を変えるときは両方を直すこと。
-type WindowMode = 'display' | 'control' | 'manual' | 'mapEditor';
+type WindowMode = 'display' | 'control' | 'manual' | 'mapEditor' | 'replay';
 
 // ページを読み込むまでの一瞬だけ出るタイトル。用途つきの正式なタイトル
 // (「対戦表示 — CHaser Server」等) はフロントエンドが mode から組み立てて
@@ -173,6 +173,12 @@ function openManualWindow(roomId: string, slot: 0 | 1): void {
   });
 }
 
+function openReplayWindow(roomId: string): void {
+  createAppWindow('replay', 'replay', roomId, {
+    width: 520, height: 520, removeMenu: true,
+  });
+}
+
 /**
  * マップ管理から開くマップエディタ。room の対戦状態とは無関係 (HTTP のみ) なので、
  * 対戦設定側のモーダルとは別に、マップごとにウィンドウを分ける (manual:${slot} と同じ発想)。
@@ -258,6 +264,10 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('manual:openWindow', (_e, slot: 0 | 1) => {
     openManualWindow(roomId, slot);
+  });
+
+  ipcMain.handle('replay:openWindow', () => {
+    openReplayWindow(roomId);
   });
 
   ipcMain.handle('mapEditor:openWindow', (_e, mapId: string | null) => {

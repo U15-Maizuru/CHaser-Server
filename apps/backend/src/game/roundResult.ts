@@ -13,6 +13,7 @@ export function buildRoundResult(
   remainingTurns: number,
   leaveItems:     number,
   playerNames:    [string, string],
+  replayFile?:    string | null,
 ): RoundResult {
   const { strikeBonus, sweepBonus } = calculateBonusBreakdown(
     status.winner, status.reason, scores, leaveItems,
@@ -26,5 +27,7 @@ export function buildRoundResult(
     strikeBonus,
     sweepBonus,
     playerNames,
+    // 無いときはキーごと省く (undefined のキーが残ると、結果の比較・保存で余計な差になる)
+    ...(replayFile ? { replayFile } : {}),
   };
 }

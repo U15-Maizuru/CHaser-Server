@@ -61,7 +61,7 @@ describe('運営 PC 以外からの HTTP', () => {
   it('ローカルモードでは、書き換え (アップロード・削除など) をすべて断る', () => {
     expect(allowsHttp('local', false, 'POST', '/api/programs')).toBe(false);
     expect(allowsHttp('local', false, 'POST', '/api/maps')).toBe(false);
-    expect(allowsHttp('local', false, 'DELETE', '/api/maps/x')).toBe(false);
+    expect(allowsHttp('local', false, 'DELETE', '/api/replays')).toBe(false);
     expect(allowsHttp('local', true,  'POST', '/api/programs')).toBe(true);
   });
 

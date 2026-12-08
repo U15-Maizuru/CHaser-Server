@@ -1,5 +1,5 @@
 import type {
-  CatalogEntry, InlineMapData, MapCatalogEntry, MapParams, SoundKey,
+  CatalogEntry, InlineMapData, MapCatalogEntry, MapParams, ReplayListItem, SoundKey,
 } from '@u15/ws-types';
 
 // バックエンドの HTTP API を叩く場所。
@@ -89,6 +89,19 @@ export function deleteProgram(httpBase: string, id: string): Promise<void> {
 export async function fetchDisplayTheme(httpBase: string, roomId: string): Promise<string | null> {
   const body = await getJson<{ theme: string }>(`${httpBase}/api/display-prefs?room=${roomId}`);
   return body?.theme ?? null;
+}
+
+// ── リプレイ ──────────────────────────────────────────────────────────────
+
+/** 新しい順。取れなければ空 */
+export async function fetchReplays(httpBase: string): Promise<ReplayListItem[]> {
+  const body = await getJson<{ replays: ReplayListItem[] }>(`${httpBase}/api/replays`);
+  return body?.replays ?? [];
+}
+
+/** file を省くとすべて消す */
+export function deleteReplays(httpBase: string, file?: string): Promise<void> {
+  return send(file ? `${httpBase}/api/replays/${encodeURIComponent(file)}` : `${httpBase}/api/replays`, 'DELETE');
 }
 
 // ── マップライブラリ ───────────────────────────────────────────────────────

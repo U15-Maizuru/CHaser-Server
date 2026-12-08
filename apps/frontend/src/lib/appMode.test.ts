@@ -47,6 +47,7 @@ describe('appWindowTitle', () => {
     const titles = [
       '?room=local&mode=display',
       '?room=local&mode=control',
+      '?room=local&mode=replay',
       '?room=local&mode=manual&slot=0',
       '?room=local&mode=manual&slot=1',
     ].map(titleOf);

@@ -19,6 +19,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openManualWindow: (slot: 0 | 1): Promise<void> =>
     ipcRenderer.invoke('manual:openWindow', slot),
 
+  openReplayWindow: (): Promise<void> =>
+    ipcRenderer.invoke('replay:openWindow'),
+
   openMapEditorWindow: (mapId: string | null): Promise<void> =>
     ipcRenderer.invoke('mapEditor:openWindow', mapId),
 

@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import type {
   BgmTrackKey, DisplayPrefs, ServerPhase,
 } from '@u15/ws-types';
@@ -15,7 +16,7 @@ import { useMapCatalogPreview } from '../hooks/useMapCatalogPreview';
 import { MainWindow } from './MainWindow';
 import { FitArea } from './FitArea';
 import { MapPreview } from './MapPreview';
-import { BG_ROOT, Splash } from '../ui';
+import { BG_ROOT, PENALTY_COLOR, Splash } from '../ui';
 import { SetupWaiting } from './SetupWaiting';
 
 // ── 観客に出している画面 ──────────────────────────────────────────────────────
@@ -23,7 +24,7 @@ import { SetupWaiting } from './SetupWaiting';
 // 対戦中 (playing) と決着後 (result) は盤面が主役。それ以外の待機中は、運営が手動で
 // マッププレビューを出していればそれを、無ければ接続待ちの画面を出す。
 
-type DisplayScene = 'waiting' | 'playing' | 'result' | 'preview';
+type DisplayScene = 'waiting' | 'playing' | 'result' | 'preview' | 'replay';
 
 export function displayScene(
   phase:         ServerPhase,
@@ -49,6 +50,8 @@ const BGM_KEY_OF_SCENE: Record<DisplayScene, (round: 0 | 1) => BgmTrackKey> = {
   playing: round => round === 1 ? 'bgmTrack1' : 'bgmTrack0',
   result:  () => 'bgmTrackResult',
   preview: () => 'bgmTrackWait',
+  // 使わない (リプレイ中は BGM を流さない。DisplayMode 側で 'none' にする)
+  replay:  () => 'bgmTrack0',
 };
 
 /** 場面で鳴らす曲と、その実際の音量・ループ */
@@ -68,13 +71,14 @@ export function bgmOf(
 type VisualGroup = 'waiting' | 'match' | 'preview';
 
 function visualGroupOf(scene: DisplayScene): VisualGroup {
-  if (scene === 'playing' || scene === 'result') return 'match';
+  // リプレイも盤面を出す場面。対戦と同じ MainWindow をそのまま使う
+  if (scene === 'playing' || scene === 'result' || scene === 'replay') return 'match';
   return scene;
 }
 
 export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId: string; httpBase: string }) {
   const state   = useGameState(wsUrl, roomId);
-  const { serverStatus, snapshot, turnInfo, gameEnd, isConnected } = state;
+  const { serverStatus, snapshot, turnInfo, gameEnd, isConnected, replay } = state;
   const prefs = serverStatus?.displayPrefs ?? DEFAULT_DISPLAY_PREFS;
 
   // 表示・BGM 選曲・タイトル等はコントロールパネルが決めて全観戦画面に配信する値をそのまま使う。
@@ -94,7 +98,17 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
   // 即座に切り替えるためこの値をそのまま見る。描画だけは下の displayedGroup (暗転を挟んで
   // 遅れて切り替わる方) を見る — 条件を増やすと画面と音の食い違いが起きるので、
   // 「画面用に何を出すか」と「音用に何を鳴らすか」は常にこの scene 一つから決める
-  const scene = displayScene(phase, previewMapId);
+  // リプレイ中は他のどの場面よりも優先して盤面を出す (開く側が対戦中でないことを確かめている)
+  const scene = replay.active
+    ? 'replay'
+    : displayScene(phase, previewMapId);
+
+  // リプレイ中は phase='setup' のままなので、盤面・効果音には「再生中 / 最後まで来た」を渡す
+  const shownPhase: ServerPhase = replay.active ? (replay.index >= replay.last ? 'finished' : 'playing') : phase;
+  const soundStatus = useMemo(
+    () => (replay.active && serverStatus ? { ...serverStatus, phase: shownPhase } : serverStatus),
+    [replay.active, serverStatus, shownPhase],
+  );
 
   // 画面の切り替え自体は即座にせず、BGM のクロスフェードと同じ長さの暗転を挟む
   // (useSceneTransition のコメント参照)。以下の出し分けは displayedGroup だけを見る
@@ -104,11 +118,12 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
   // 対戦画面がマウントされた瞬間 (暗転が閉じきった瞬間) から開始カウントダウンを進める。
   // ServerManager の startDelayMs 側に暗転ぶん (SCENE_FADE_MS) の余裕を足してあるので、
   // 最初の目盛り (1秒後) が来るより前に明転が終わり、観客には常に "3" から見える
-  const countdown = useStartCountdown(displayedGroup === 'match', turnInfo);
+  const countdown = useStartCountdown(displayedGroup === 'match' && !replay.active, turnInfo);
 
   useGamePhaseSound({
-    httpBase, snapshot, serverStatus, gameEnd, turnInfo, countdown,
-    muted: effectiveMuted, enabled: true,
+    httpBase, snapshot, serverStatus: soundStatus, gameEnd, turnInfo, countdown,
+    // リプレイは等速で再生して進んだコマだけ音を付ける (replay.sound をサーバーが決める)
+    muted: effectiveMuted || (replay.active && !replay.sound), enabled: true,
     volumeFor: key => volumeOf(prefs.seVolume, prefs.trackVolumes, key),
   });
   // 対戦中の BGM は開始カウントダウンが終わってから鳴らす (カウント中は無音)。
@@ -117,7 +132,7 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
   // 残り秒で判定すると、その1描画のあいだだけ曲が鳴り出してしまう。
   const holdingBgm = scene === 'playing' && !turnInfo;
   const bgm = bgmOf(prefs, scene, serverStatus?.currentRound ?? 0);
-  useBgm(httpBase, holdingBgm ? 'none' : bgm.track, effectiveBgmMuted, true, bgm.volume, bgm.loop);
+  useBgm(httpBase, holdingBgm || scene === 'replay' ? 'none' : bgm.track, effectiveBgmMuted, true, bgm.volume, bgm.loop);
   // 待機中にこれから戦うマップを見せる (対戦中は盤面そのものが出るので使わない)
   const { currentMap } = useCurrentMap(httpBase, roomId, isConnected, serverStatus);
   // 手動プレビュー中のマップ本体 (ライブラリの1件、room には触れない)
@@ -160,7 +175,7 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
           gameEnd={gameEnd}
           serverStatus={serverStatus}
           isConnected={isConnected}
-          phase={phase}
+          phase={shownPhase}
           theme={prefs.theme}
           veilAlpha={prefs.veilAlpha}
           variant="display"
@@ -174,6 +189,7 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
   return (
     <>
       {content}
+      {replay.active && <div style={replayFrameStyle} data-testid="replay-frame" />}
       <div style={{ ...curtainStyle, opacity: curtain }} />
       {/* 対戦中 (match) は盤面上部のプレイヤー名表示と重なるので出さない */}
       {isBrowserSpectator && displayedGroup !== 'match' && (
@@ -182,6 +198,19 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
     </>
   );
 }
+
+/**
+ * 「いま見ているのはリプレイ」と一目で分かる印。盤面の周りをオレンジの枠で囲む。
+ * 対戦中の盤面と同じ MainWindow を使っているので、印が無いと生の対戦と見分けがつかない。
+ * 文字の札は置かない — 左右のパネルも上のスコアバーも埋まっていて、どこに置いても何かに被る。
+ * 何手目かなどは操作窓に出る。
+ */
+const REPLAY_COLOR = PENALTY_COLOR; // 自滅の罰点と同じオレンジ。盤面の青/赤/金とは被らない
+
+const replayFrameStyle: React.CSSProperties = {
+  position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 9000,
+  boxShadow: `inset 0 0 0 6px ${REPLAY_COLOR}`,
+};
 
 /**
  * ブラウザ観戦者だけに出す、自分の端末用のミュート切り替え。会場の Electron 表示ウィンドウ
