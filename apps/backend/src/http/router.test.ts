@@ -220,7 +220,7 @@ describe('HttpServer', () => {
 
     beforeAll(async () => {
       remote = createServer((req, res) =>
-        handleHttpRequest(req, res, rm, { mode: 'local', isOperator: () => false }));
+        handleHttpRequest(req, res, rm, undefined, { mode: 'local', isOperator: () => false }));
       await new Promise<void>((resolve) => remote.listen(0, resolve));
       remoteUrl = `http://127.0.0.1:${(remote.address() as AddressInfo).port}`;
     });

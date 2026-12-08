@@ -113,7 +113,7 @@ export function handleMapRequest(
     return true;
   }
 
-  // GET /api/maps/:id → ライブラリ内のマップ1件を room に紐付けずそのまま返す (手動プレビュー用)
+  // GET /api/maps/:id → ライブラリ内のマップ1件を room に紐付けずそのまま返す (standby プレビュー・手動プレビュー用)
   // DELETE /api/maps/:id → マップライブラリからの削除
   const idMatch = url.pathname.match(/^\/api\/maps\/([^/]+)$/);
   if (idMatch) {

@@ -4,7 +4,7 @@ import { type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Readable } from 'node:stream';
 import busboy from 'busboy';
 
-// HttpServer とルートモジュール (http/*) で共有する下ごしらえ。
+// HttpServer とルートモジュール (tournament/httpRoutes 等) で共有する下ごしらえ。
 // HttpServer 側に置くと、そこから読み込まれるルートモジュールとの循環参照になるため独立させてある。
 
 export function json(res: ServerResponse, status: number, body: unknown): void {
@@ -16,7 +16,7 @@ export function badRequest(res: ServerResponse, message: string): void {
   json(res, 400, { error: message });
 }
 
-function readJsonBody(req: IncomingMessage): Promise<unknown> {
+export function readJsonBody(req: IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -88,6 +88,22 @@ export function sendFileDownload(
   const stream = fs.createReadStream(filePath);
   stream.pipe(res);
   if (onSent) stream.on('close', onSent);
+}
+
+/**
+ * メモリ上の中身をそのままダウンロードさせる (CSV / JSON / ZIP のエクスポート用)。
+ * extraHeaders はダウンロードと一緒に返したい付帯情報用 (値は ASCII にしておくこと)。
+ */
+export function sendTextDownload(
+  res: ServerResponse, body: string | Buffer, downloadName: string, contentType: string,
+  extraHeaders: Record<string, string> = {},
+): void {
+  res.writeHead(200, {
+    'Content-Type': contentType,
+    'Content-Disposition': contentDisposition(downloadName),
+    ...extraHeaders,
+  });
+  res.end(body);
 }
 
 /** アップロードを中断し、残りのリクエストボディを読み捨てる (busboy への書き込みを止めて未捕捉例外を防ぐ) */
