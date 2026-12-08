@@ -149,6 +149,11 @@ export interface RoundResult {
   sweepBonus:     [number, number];
   /** ゲーム開始時のプレイヤー名 */
   playerNames:    [string, string];
+  /**
+   * このゲームのリプレイ (server/replays のファイル名)。記録できなかったゲームと、
+   * リプレイ機能より前のゲームには無い
+   */
+  replayFile?:    string;
 }
 
 // --- Server lifecycle ---
