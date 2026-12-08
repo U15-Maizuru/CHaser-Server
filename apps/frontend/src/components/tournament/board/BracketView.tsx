@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type {
-  ResolvedParticipant, TournamentBracketView, TournamentMatch,
+  ResolvedParticipant, TournamentBracketView, TournamentFormat, TournamentMatch,
 } from '@u15/ws-types';
 import { centeredBracketLayout } from '../../../lib/centeredBracketLayout';
 import { focusBracketBlock } from '../../../lib/bracketBlock';
@@ -18,6 +18,8 @@ import { FONT_UI, TEXT_MUTED, TEXT_SECONDARY, WIN_BASE } from '../../../ui';
 export interface BracketViewProps {
   matches:      TournamentMatch[];
   participants: ResolvedParticipant[];
+  /** 未確定の枠の呼び名を形式に合わせるため (PlayerCard へそのまま渡す) */
+  format?:      TournamentFormat;
   interactive?: boolean;
   selectedId?:  string | null;
   onSelect?:    (matchId: string) => void;
@@ -48,7 +50,7 @@ export interface BracketViewProps {
 }
 
 export function BracketView({
-  matches, participants, interactive = false, selectedId = null, onSelect,
+  matches, participants, format, interactive = false, selectedId = null, onSelect,
   upcomingId = null, finishedId = null, focusId = null, view = 'auto', scale = 1, fit = false, maxScale = 3,
 }: BracketViewProps) {
   const withAffiliation = useMemo(() => hasAffiliation(participants), [participants]);
@@ -144,6 +146,7 @@ export function BracketView({
             match={m}
             side={n.side}
             participants={participants}
+            {...(format ? { format } : {})}
             interactive={interactive}
             selected={selectedId === n.matchId}
             upcoming={upcomingId === n.matchId}

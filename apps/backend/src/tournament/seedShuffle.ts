@@ -24,13 +24,21 @@ export function isPairingManual(def: TournamentDefinition): boolean {
 }
 
 /**
+ * 組み合わせをシャッフルする形式か。BOT対戦予選は全員が同じ BOT と戦うので、
+ * 「誰と誰が当たるか」が無い (選手番号は表の並びにしか効かない)。
+ */
+function isShufflable(def: TournamentDefinition): boolean {
+  return def.stage.format !== 'bot-then-bracket';
+}
+
+/**
  * 繰り返しのたびに使う、新しい選手番号の並び (participant id の列。先頭が選手番号 1)。
- * シャッフルしない大会 (組み合わせを手動で決めた大会) では null — 今の並びを保つ。
+ * シャッフルしない大会 (手動 / BOT対戦予選) では null — 今の並びを保つ。
  */
 export function shuffledSeedOrder(
   def: TournamentDefinition, rng: () => number = Math.random,
 ): string[] | null {
-  if (isPairingManual(def)) return null;
+  if (!isShufflable(def) || isPairingManual(def)) return null;
 
   const ids = def.participants.map(p => p.id);
   // Fisher-Yates

@@ -1,12 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import type {
-  ParticipantDef, ResolvedParticipant, StageRules, TournamentFormat,
+  ParticipantDef, QualifierCandidate, ResolvedParticipant, StageRules, TournamentFormat,
   TournamentMatch, TournamentMatchResult, TournamentStatePayload,
 } from '@u15/ws-types';
 import {
   DEFAULT_LEAGUE_POINTS, blockedByQualifiers, isGroupStageDone, isKnockoutMatch,
   isLeaguePointsMatch, compareByPlayOrder, nextOperatorAction, nextReadyMatch, playedCountOf,
 } from '@u15/ws-types';
+import { buildBotStage } from './botStage.js';
 import { buildBracket } from './bracket.js';
 import { buildGroupStage } from './groupStage.js';
 import { confirmResult, captureResult, resolveMatches } from './progress.js';
@@ -257,6 +258,9 @@ describe('isLeaguePointsMatch', () => {
     expect(isLeaguePointsMatch('group-then-bracket', bracket)).toBe(false);
   });
 
+  it('BOT対戦予選は group を持っていても対象外 (別軸で全員同じマップを強制する)', () => {
+    expect(isLeaguePointsMatch('bot-then-bracket', { ...bracketMatch, group: 0 })).toBe(false);
+  });
 });
 
 describe('isGroupStageDone', () => {
@@ -319,6 +323,13 @@ function stageOf(format: TournamentFormat): StageRules {
       qualifyingDoubleMode: false, groupScheduleMode: 'parallel', groupMaps: [],
     };
   }
+  if (format === 'bot-then-bracket') {
+    return {
+      format, map, thirdPlaceMatch: false, advanceCount: 2,
+      bot: { program: null, name: null, map: 'm', participantSide: 0 },
+      qualifyingDoubleMode: false,
+    };
+  }
   return { format, map, thirdPlaceMatch: false };
 }
 
@@ -330,13 +341,14 @@ function payload(
   const base: TournamentStatePayload = {
     tournamentId: 'cup',
     name:         'テスト杯',
+    ruleSet:      'maizuru',
     match:        { doubleMode: false },
     stage:        stageOf(format),
     // 出場者は全員 内蔵CPU にしておく (プログラム未登録の判定に引っかからないように)
     participants: people(8).map((p, i) => ({ ...CPU, id: p.id, name: p.name, seed: i + 1 })),
     matches,
     mapGuide: { next: null, usages: [], randomUses: [] },
-    standings: null, groups: null, qualifiers: null,
+    standings: null, groups: null, qualifiers: null, qualifierCandidates: null,
     qualifiersConfirmed: false,
     displayView: 'auto', openingStartedAt: null, bracketView: 'auto', groupView: 'auto',
     autoPlay: { enabled: false, loop: false, announce: false, tieBreak: 'pause', stoppedReason: null },
@@ -416,7 +428,20 @@ describe('nextOperatorAction', () => {
 
     it('予選が終われば決勝進出者の確定を促す', () => {
       expect(nextOperatorAction(payload(finishGroups(), {}, 'group-then-bracket')))
-        .toEqual({ kind: 'confirm-qualifiers' });
+        .toEqual({ kind: 'confirm-qualifiers', over: 0 });
+    });
+
+    it('BOT対戦予選は確認リストが定員を超えているぶんを over に返す', () => {
+      const ms = buildBotStage(people(3), {
+        advanceCount: 2, participantSide: 0, thirdPlaceMatch: false,
+      }).map(m => m.group !== undefined ? { ...m, status: 'done' as const } : m);
+      const candidates: QualifierCandidate[] = people(3).map((p, i) => ({
+        participantId: p.id, rank: i + 1, totalPoints: 0, strikePoints: 0, itemPoints: 0,
+        items: 0, remainingTurns: 0, excluded: false, onBorder: true,
+      }));
+      // stageOf('bot-then-bracket') の advanceCount は2固定。3人とも未削除なので over = 1
+      expect(nextOperatorAction(payload(ms, { qualifierCandidates: candidates }, 'bot-then-bracket')))
+        .toEqual({ kind: 'confirm-qualifiers', over: 1 });
     });
 
     it('確定すれば決勝トーナメントの試合を準備できる', () => {

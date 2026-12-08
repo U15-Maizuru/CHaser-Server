@@ -41,7 +41,7 @@ function standing(participantId: string, rank: number): StandingRow {
   return {
     participantId, played: 1, wins: 0, draws: 0, losses: 0,
     points: 0, totalPoints: 0, itemPoints: 0, strikePoints: 0, sweepPoints: 0,
-    rank, tied: false,
+    items: 0, remainingTurns: 0, rank, tied: false,
   };
 }
 
@@ -51,10 +51,10 @@ function state(
   standings: StandingRow[] | null = null,
 ): TournamentStatePayload {
   return {
-    tournamentId: 'cup', name: 'テスト杯',
+    tournamentId: 'cup', name: 'テスト杯', ruleSet: 'maizuru',
     match: { doubleMode: false },
     stage: stageRulesFor(format),
-    participants, matches, standings, groups: null, qualifiers: null, stageMaps: [], thirdPlaceMapId: null, mapGuide: { next: null, usages: [], randomUses: [] }, stageLabels: [],
+    participants, matches, standings, groups: null, qualifiers: null, qualifierCandidates: null, stageMaps: [], thirdPlaceMapId: null, mapGuide: { next: null, usages: [], randomUses: [] }, stageLabels: [],
     qualifiersConfirmed: false,
     displayView: 'auto', openingStartedAt: null, bracketView: 'auto', groupView: 'auto', autoPlay: { enabled: false, loop: false, announce: false, tieBreak: 'pause', stoppedReason: null },
     lanes: [{ roomId: 'room', primary: true, armedMatchId: null }],
@@ -187,6 +187,45 @@ describe('TournamentStandby', () => {
     });
   });
 
+  // BOT対戦予選も「予選の位相判断は予選リーグと共通」(QualifyingView) なので、同じ経路で
+  // holdingGroupResult が立つ。ラベルの呼び名だけ qualifyingLabel で分かれるので、
+  // ここが「BOT対戦予選」に差し替わることも確かめる
+  it('BOT予選: 最終試合が終わった直後もその試合の勝者を出し続ける', () => {
+    const matches = [
+      match('B-M1', 0, 'p1', 'bot', {
+        group: 0, status: 'done', label: 'BOT対戦予選 第1試合', result: done(0, 1),
+      }),
+      match('B-M2', 0, 'p2', 'bot', {
+        group: 0, status: 'done', label: 'BOT対戦予選 第2試合', result: done(0, 2),
+      }),
+    ];
+    const s: TournamentStatePayload = {
+      ...state('bot-then-bracket', matches),
+      participants: [
+        ...participants,
+        {
+          id: 'bot', name: '運営BOT', seed: 0,
+          programCatalogId: null, builtinCpu: true, programName: '内蔵CPU', isBot: true,
+        },
+      ],
+      groups: [{ group: 0, label: 'A', participantIds: ['p1', 'p2'], standings: [] }],
+    };
+    render(
+      <TournamentStandby
+        state={s}
+        displayTitle="U15 大会"
+        groupPhase="groups"
+        holdingGroupResult
+      />,
+    );
+
+    // 見出しは「BOT対戦予選 最終結果」に差し替わる (予選リーグとは呼び名が違う)
+    expect(screen.getByText('BOT対戦予選 最終結果')).toBeInTheDocument();
+    // それでも confirmedAt が最も新しい試合 (B-M2: p2 vs bot、winnerSide=0) の勝者 B は出続ける
+    expect(screen.getByText('B の勝ち')).toBeInTheDocument();
+    expect(screen.queryByText('BOT対戦予選 第2試合')).not.toBeInTheDocument();
+  });
+
   // 決勝進出者を確定すると groupPhase が 'groups' → 'bracket' に切り替わる
   // (holdingGroupResult も false に戻る) が、lastConfirmedMatch はまだ予選の最終試合を
   // 指したまま — 決勝側はまだ1試合も確定していないため。ここで弾かないと、決勝表に
@@ -214,6 +253,43 @@ describe('TournamentStandby', () => {
     expect(screen.getByText('まもなく開始します')).toBeInTheDocument();
     expect(screen.queryByText('D の勝ち')).not.toBeInTheDocument();
     expect(screen.queryByText('第1節 第2試合')).not.toBeInTheDocument();
+  });
+
+  // BOT予選でも同じ経路 (QualifyingView の位相判断が共通) でバグが起きうるので確かめる
+  it('BOT予選: 決勝進出者を確定して決勝表に切り替わったら、予選最終試合のカードは出さない', () => {
+    const matches = [
+      match('B-M1', 0, 'p1', 'bot', {
+        group: 0, status: 'done', label: 'BOT対戦予選 第1試合', result: done(0, 1),
+      }),
+      match('B-M2', 0, 'p2', 'bot', {
+        group: 0, status: 'done', label: 'BOT対戦予選 第2試合', result: done(0, 2),
+      }),
+      match('SF1', 1, 'p1', 'p2'),
+    ];
+    const s: TournamentStatePayload = {
+      ...state('bot-then-bracket', matches),
+      qualifiersConfirmed: true,
+      participants: [
+        ...participants,
+        {
+          id: 'bot', name: '運営BOT', seed: 0,
+          programCatalogId: null, builtinCpu: true, programName: '内蔵CPU', isBot: true,
+        },
+      ],
+      groups: [{ group: 0, label: 'A', participantIds: ['p1', 'p2'], standings: [] }],
+    };
+    render(
+      <TournamentStandby
+        state={s}
+        displayTitle="U15 大会"
+        groupPhase="bracket"
+        holdingGroupResult={false}
+      />,
+    );
+
+    expect(screen.getByText('まもなく開始します')).toBeInTheDocument();
+    expect(screen.queryByText('B の勝ち')).not.toBeInTheDocument();
+    expect(screen.queryByText('BOT対戦予選 第2試合')).not.toBeInTheDocument();
   });
 
   // 決勝トーナメントの同点は confirmResult できない (再試合か審判裁定が要る) が、運営が

@@ -15,7 +15,7 @@ export function standing(participantId: string, rank: number, tied = false): Sta
   return {
     participantId, played: 1, wins: 0, draws: 0, losses: 0,
     points: 0, totalPoints: 0, itemPoints: 0, strikePoints: 0, sweepPoints: 0,
-    rank, tied,
+    items: 0, remainingTurns: 0, rank, tied,
   };
 }
 
@@ -60,7 +60,7 @@ export function groupStageState(
     tied: ambiguous, ambiguous, pending: !done, bye: false,
   });
   return {
-    tournamentId: 'cup', name: '予選あり杯',
+    tournamentId: 'cup', name: '予選あり杯', ruleSet: 'maizuru',
     match: { doubleMode: false },
     stage: stageRulesFor('group-then-bracket'),
     participants,
@@ -68,6 +68,7 @@ export function groupStageState(
     standings: null,
     groups,
     qualifiers: [q(0, 1, 'p1'), q(0, 2, 'p4', true), q(1, 1, 'p2'), q(1, 2, 'p3')],
+    qualifierCandidates: [],
     qualifiersConfirmed: opts.confirmed ?? false,
     stageMaps: [null, null], thirdPlaceMapId: null, mapGuide: { next: null, usages: [], randomUses: [] }, stageLabels: ['予選 第1節', '決勝'],
     displayView: opts.displayView ?? 'auto', openingStartedAt: null, bracketView: 'auto', groupView: 'auto',

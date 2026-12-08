@@ -13,7 +13,7 @@ import { ResultExportButtons } from './ResultExportDialog';
 import { confirmDialog } from '../../../lib/nativeDialog';
 import {
   BG_HEADER, BORDER_COLOR, RADIUS_MD, SHADOW_MD, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, WARN_TEXT,
-  Button, EmptyState, Select,
+  Button, EmptyState, Hint, Select,
 } from '../../../ui';
 
 // 運営パネルの最上部に固定される「今やること」1枚。
@@ -94,9 +94,11 @@ export function NextActionCard({ state, commands, programs, room, httpBase }: Ne
  * 同じ場所 (主ボタンの近くに、押し間違えると困るものを置かない)。
  */
 
-/** 1ゲーム制の試合だけ先攻・後攻を入れ替えられる (2ゲーム制は第2ゲームで自動的に入れ替わる) */
+/** 1ゲーム制の試合だけ先攻・後攻を入れ替えられる (2ゲーム制は第2ゲームで自動的に入れ替わる。
+ *  BOT対戦予選は全参加者が同一条件で測られるのが根拠なので除外) */
 function swappableOf(state: TournamentStatePayload, match: TournamentMatch): boolean {
-  return !doubleModeFor(state, match);
+  return !doubleModeFor(state, match)
+    && !(state.stage.format === 'bot-then-bracket' && match.group !== undefined);
 }
 
 /** 見出しの右に置く、控えめな操作 (無ければ null)。上の「離して置く」を参照 */
@@ -176,6 +178,7 @@ function ActionMatchCard({ state, match }: {
     <MatchCard
       match={match}
       participants={state.participants}
+      format={state.stage.format}
       style={{ width: '100%' }}
     />
   );
@@ -226,15 +229,25 @@ function Body({ state, action, commands, programs, room, httpBase }: {
       );
 
     case 'confirm-qualifiers':
+      // action.over (BOT対戦予選だけ意味を持つ。nextOperatorAction が判定する) が
+      // 0より大きい間はボタンを出さない。ここで無条件に出すと、BotQualifierSection 側の
+      // disabled={over > 0} を素通りして、同点のボーダーを1人も削らずに確定できてしまう
+      // (削る手段はそちらにしか無い)
       return (
         <>
           <p style={s.note}>
             予選が終わりました。下の「決勝進出者」を確認し、確定すると決勝トーナメントへ進みます。
             確定するまで観戦画面には予選の最終結果が出続けます。
           </p>
-          <Button variant="primary" onClick={() => commands.confirmQualifiers(true)}>
-            この決勝進出者で確定 ▶
-          </Button>
+          {action.over > 0 ? (
+            <Hint>
+              同点で並んでいます。「進行」タブの「決勝進出者」から、あと{action.over}名を削ってください。
+            </Hint>
+          ) : (
+            <Button variant="primary" onClick={() => commands.confirmQualifiers(true)}>
+              この決勝進出者で確定 ▶
+            </Button>
+          )}
         </>
       );
 
@@ -268,7 +281,7 @@ function Body({ state, action, commands, programs, room, httpBase }: {
           {card(action.match)}
           {action.participants.map(p => (
             <div key={p.id} style={s.assign}>
-              <span style={s.assignName}>{p.name}</span>
+              <span style={s.assignName}>{p.isBot ? `🤖 ${p.name}` : p.name}</span>
               <Select
                 defaultValue=""
                 aria-label={`${p.name} のプログラム`}
@@ -313,7 +326,7 @@ const sameName = (a: string, b: string) => a.trim() === b.trim();
 
 /**
  * 参加者が自分の PC からつなぐ大会の「誰がどうつなぐか」。参加アプリの人は呼び出しに答えたかを、
- * TCP の人はどのポートへつなぐかを出す (内蔵 CPU はこの PC で動かす)。
+ * TCP の人はどのポートへつなぐかを出す (運営BOT・内蔵 CPU はこの PC で動かす)。
  *
  * TCP の**ポートは先攻 (COOL)・後攻 (HOT) で固定**で、参加者のほうが試合ごと・ゲームごとに
  * つなぐ先を変える。2ゲーム制の第2ゲームは先後が入れ替わるので、第1ゲームの後は

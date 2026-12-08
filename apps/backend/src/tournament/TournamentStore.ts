@@ -3,16 +3,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type {
-  TournamentDefinition, TournamentMatch, TournamentState, TournamentSummary,
+  ParticipantProgram, TournamentDefinition, TournamentMatch, TournamentState, TournamentSummary,
 } from '@u15/ws-types';
-import { NO_OPERATOR_DECISIONS, needsParticipantCode } from '@u15/ws-types';
+import { BOT_PARTICIPANT_ID, NO_OPERATOR_DECISIONS, needsParticipantCode } from '@u15/ws-types';
 import { addCatalogEntry, getCatalogEntry, setDemoEnabled } from '../programCatalog.js';
 import { withSeedOrder } from './seedShuffle.js';
 import { resolveMatches } from './progress.js';
 import { DefinitionError, parseTournamentDefinition } from './definition.js';
 import { listMapCatalogEntries } from '../mapCatalog.js';
 import { collectMapIds } from './mapRefs.js';
-import { buildMatches, contextOf, sanitizeDecisions } from './matchGraph.js';
+import { botDisplayName, buildMatches, contextOf, sanitizeDecisions } from './matchGraph.js';
 
 // 大会データの永続化。program-catalog / map-catalog と同じ「同期 fs + JSON」方式。
 //
@@ -119,7 +119,14 @@ function syncPrograms(
   const programs: TournamentState['programs'] = { ...prev };
   const errors: string[] = [];
 
-  for (const p of def.participants) {
+  // 運営BOT は participants に居ないが、実体を持つ点は参加者と全く同じなので同じ経路で登録する
+  const bot = def.stage.format === 'bot-then-bracket' ? def.stage.bot : null;
+  const entries: { id: string; name: string; program: ParticipantProgram }[] = [
+    ...def.participants.map(p => ({ id: p.id, name: p.name, program: p.program })),
+    ...(bot ? [{ id: BOT_PARTICIPANT_ID, name: botDisplayName(bot), program: bot.program }] : []),
+  ];
+
+  for (const p of entries) {
     if (!p.program || p.program.kind !== 'file') continue;
 
     const src = path.join(dirOf(def.id), p.program.file);
@@ -263,7 +270,7 @@ export function loadTournament(id: string): LoadedTournament | null {
       decisions,
       matches: resolveMatches(
         prev.matches, Date.now(),
-        contextOf(def, decisions.qualifiers, startedAt !== null),
+        contextOf(def, decisions.qualifiers, decisions.exclusions, startedAt !== null),
       ),
     };
   } else {
@@ -423,14 +430,16 @@ export function renameTournament(oldId: string, newId: string): RenameResult {
   return 'ok';
 }
 
-/** 未提出だった参加者に、プログラムライブラリのエントリを紐付ける */
+/** 未提出だった参加者 (BOT対戦予選では運営BOT も) に、プログラムライブラリのエントリを紐付ける */
 export function assignProgram(
   id: string, participantId: string, catalogId: string | null,
 ): LoadedTournament | null {
   const loaded = loadTournament(id);
   if (!loaded) return null;
 
-  if (!loaded.def.participants.some(p => p.id === participantId)) return null;
+  const isBot = participantId === BOT_PARTICIPANT_ID
+    && loaded.def.stage.format === 'bot-then-bracket';
+  if (!isBot && !loaded.def.participants.some(p => p.id === participantId)) return null;
 
   const programs = { ...loaded.state.programs };
   if (catalogId === null) {

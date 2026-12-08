@@ -22,7 +22,7 @@ import {
   acknowledgeTie, armMatch, cancelArm, confirmResult, discardResult, pickLaneFor, reopenMatch,
   setMatchMap, setStageMap, setWalkover, swapSides,
 } from './matchCommands.js';
-import { confirmQualifiers, setQualifier } from './qualifierCommands.js';
+import { confirmQualifiers, setQualifier, setQualifierExclusion } from './qualifierCommands.js';
 import { participantCodeEntries } from './participantCodes.js';
 import { applyServerStatus } from './statusBridge.js';
 import { clearTimer, scheduleNext, type AutoPlayEnv } from './autoPlayRunner.js';
@@ -297,6 +297,12 @@ export class TournamentOrchestrator {
     roomId: string, group: number, rank: number, participantId: string | null, cascade = false,
   ): void {
     setQualifier(this.env, this.require(roomId), group, rank, participantId, cascade);
+  }
+
+  setQualifierExclusion(
+    roomId: string, participantId: string, excluded: boolean, cascade = false,
+  ): void {
+    setQualifierExclusion(this.env, this.require(roomId), participantId, excluded, cascade);
   }
 
   confirmQualifiers(roomId: string, confirmed: boolean): void {

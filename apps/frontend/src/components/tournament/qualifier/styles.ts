@@ -4,7 +4,7 @@ import {
   TEXT_PRIMARY, TEXT_SECONDARY, WARN_PALE, WARN_TEXT, WIN_BASE,
 } from '../../../ui';
 
-// 決勝進出者のセクション (QualifierSection / QualifierConfirmRow) が共有する見た目。
+// 決勝進出者を決める2つのセクション (予選リーグ / BOT対戦予選) が共有する見た目。
 
 export const card: CSSProperties = {
   background: BG_CARD, border: `1px solid ${BORDER_COLOR}`,

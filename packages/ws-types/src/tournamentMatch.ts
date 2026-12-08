@@ -7,6 +7,7 @@
 
 import type { RoundResult } from './protocol.js';
 import type { SetResult } from './scoring.js';
+import { hasBotStage, type TournamentFormat } from './tournamentDefinition.js';
 import { groupLabel } from './tournamentPairing.js';
 
 export type MatchSlotRef =
@@ -19,10 +20,15 @@ export type MatchSlotRef =
 /**
  * まだ相手が決まっていない枠の表示名 (「Aリーグ 1位」)。
  * 決まりようのある枠 (participant / winner-of など) は null を返す。
+ *
+ * BOT対戦予選は1グループしかないので「Aリーグ」と名乗る意味が無い。format を渡せば
+ * 「予選 1位」になる (省略するとリーグ名を付ける)。
  */
-export function slotPlaceholder(ref: MatchSlotRef): string | null {
+export function slotPlaceholder(ref: MatchSlotRef, format?: TournamentFormat): string | null {
   if (ref.kind !== 'group-rank') return null;
-  return `${groupLabel(ref.group)}リーグ ${ref.rank}位`;
+  return format !== undefined && hasBotStage(format)
+    ? `予選 ${ref.rank}位`
+    : `${groupLabel(ref.group)}リーグ ${ref.rank}位`;
 }
 
 export type MatchStatus =
@@ -79,6 +85,9 @@ export interface TournamentMatch {
    *
    * 「その試合がどの順位表に効くか」「group-rank 参照がどの試合に依存するか」
    * 「同点を引き分けのまま確定してよいか」の3つがこの1つで決まる。
+   *
+   * **bot-then-bracket も group を持つ (常に 0)。** BOT対戦予選を「1グループの予選」として
+   * 既存の予選機構 (group-rank / stage のゲタ / 巻き戻しの依存追跡) にそのまま乗せるため。
    */
   group?:    number;
   slotA:     MatchSlotRef;   // side 0 (第1ゲームの COOL = 先攻)

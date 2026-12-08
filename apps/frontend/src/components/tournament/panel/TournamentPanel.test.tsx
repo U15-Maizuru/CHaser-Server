@@ -301,10 +301,10 @@ describe('TournamentPanel — 大会の参加コード', () => {
 
 describe('TournamentPanel — 「表示」タブ', () => {
   const tournament = (over: Record<string, unknown> = {}) => ({
-    tournamentId: 'spring-cup', name: '春季カップ',
+    tournamentId: 'spring-cup', name: '春季カップ', ruleSet: 'maizuru',
     match: { doubleMode: false }, stage: stageRulesFor('single-elimination'),
     participants: [], matches: [], standings: null, groups: null, qualifiers: null,
-    stageMaps: [], thirdPlaceMapId: null, mapGuide: { next: null, usages: [], randomUses: [] }, stageLabels: [],
+    qualifierCandidates: null, stageMaps: [], thirdPlaceMapId: null, mapGuide: { next: null, usages: [], randomUses: [] }, stageLabels: [],
     qualifiersConfirmed: false, displayView: 'auto', openingStartedAt: null, bracketView: 'auto', groupView: 'auto',
     autoPlay: { enabled: false, loop: false, announce: false, tieBreak: 'pause', stoppedReason: null },
     lanes: [{ roomId: 'room', primary: true, armedMatchId: null }],

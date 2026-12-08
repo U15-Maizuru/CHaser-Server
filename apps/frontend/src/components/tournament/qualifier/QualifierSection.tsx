@@ -1,5 +1,5 @@
 import type { QualifierSlot, TournamentStatePayload } from '@u15/ws-types';
-import { groupLabel } from '@u15/ws-types';
+import { groupLabel, hasBotStage } from '@u15/ws-types';
 import { confirmDialog } from '../../../lib/nativeDialog';
 import { QualifierConfirmRow } from './QualifierConfirmRow';
 import { card, hint, sectionTitle, warnRow } from './styles';
@@ -16,9 +16,11 @@ import {
 
 export type SetQualifier = (participantId: string | null, cascade?: boolean) => void;
 
-/** 枠の呼び名 (「Aリーグ 1位」) */
-function slotLabelOf(group: number, rank: number): string {
-  return `${groupLabel(group)}リーグ ${rank}位`;
+/** 枠の呼び名。BOT対戦予選は1グループしか無いのでリーグ名を付けない */
+function slotLabelOf(state: TournamentStatePayload, group: number, rank: number): string {
+  return hasBotStage(state.stage.format)
+    ? `予選 ${rank}位`
+    : `${groupLabel(group)}リーグ ${rank}位`;
 }
 
 /** その枠に入れられる候補 (同じ予選リーグの参加者)。既に別の枠に入っている人は除く */
@@ -90,7 +92,7 @@ export function QualifierPicker({
   return (
     <select
       style={{ ...select, ...(compact ? selectCompact : null) }}
-      aria-label={slotLabelOf(group, rank)}
+      aria-label={slotLabelOf(state, group, rank)}
       value={slot.manualParticipantId ?? ''}
       onChange={e => change(e.target.value)}
     >
@@ -139,7 +141,7 @@ export function QualifierSection({ state, onChange, onConfirm }: QualifierSectio
         const note = noteOf(s);
         return (
           <div key={`${s.group}:${s.rank}`} style={row}>
-            <span style={slotLabel}>{slotLabelOf(s.group, s.rank)}</span>
+            <span style={slotLabel}>{slotLabelOf(state, s.group, s.rank)}</span>
             {s.bye ? (
               <span style={{ ...noteText, color: TEXT_MUTED, flex: 1 }}>不戦 (人数不足)</span>
             ) : (

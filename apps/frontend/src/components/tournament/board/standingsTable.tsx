@@ -4,7 +4,7 @@ import {
   RADIUS_SM, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 } from '../../../ui';
 
-// 順位表 (リーグ表 / 予選リーグ表) が共有する見た目と、決勝進出の凡例。
+// 順位表 (リーグ表 / BOT対戦予選の表) が共有する見た目と、決勝進出の凡例。
 
 export const tableTitle: CSSProperties = { fontSize: 14, fontWeight: 700, color: TEXT_PRIMARY };
 

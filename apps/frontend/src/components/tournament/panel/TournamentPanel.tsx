@@ -157,6 +157,7 @@ export function TournamentPanel({
           requireMapChangeOnRematch={
             (state.stageMaps[awaiting.stage] ?? state.stage.map.catalogId) !== null
           }
+          ruleSet={state.ruleSet}
           onConfirm={(winnerSide, note) => commands.confirm(awaiting.id, winnerSide, note)}
           onAcknowledgeTie={() => commands.acknowledgeTie(awaiting.id)}
           onRematch={mapId => commands.discard(awaiting.id, mapId)}

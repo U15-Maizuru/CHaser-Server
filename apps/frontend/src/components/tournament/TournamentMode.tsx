@@ -67,6 +67,7 @@ export function TournamentMode({ wsUrl, roomId, httpBase }: TournamentModeProps)
             <BracketView
               matches={t.matches}
               participants={t.participants}
+              format={t.stage.format}
               upcomingId={t.armedMatchId}
               finishedId={bracketFinishedId}
               interactive

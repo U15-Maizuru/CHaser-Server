@@ -23,7 +23,7 @@ function match(over: Partial<TournamentMatch> = {}): TournamentMatch {
 
 function loaded(stage: StageRules): LoadedTournament {
   const def: TournamentDefinition = {
-    formatVersion: 1, id: 'cup', name: '大会',
+    formatVersion: 1, id: 'cup', name: '大会', ruleSet: 'maizuru',
     match: { doubleMode: true }, stage, participants: [],
   };
   return { def, state: {} as TournamentState };
@@ -93,7 +93,15 @@ describe('roundRobinMapPlanFor', () => {
     });
   });
 
-  describe('single-elimination は対象外', () => {
+  describe('bot-then-bracket / single-elimination は対象外', () => {
+    it('BOT対戦予選の予選試合 (group あり) は null', () => {
+      const l = loaded({
+        format: 'bot-then-bracket', map: { catalogId: null, bracketStages: [] },
+        thirdPlaceMatch: false, advanceCount: 4, qualifyingDoubleMode: true,
+        bot: { program: null, name: null, map: 'bot-map', participantSide: 0 },
+      });
+      expect(roundRobinMapPlanFor(l, match({ group: 0 }))).toBeNull();
+    });
 
     it('トーナメント (勝ち上がり) の試合は null', () => {
       const l = loaded({ format: 'single-elimination', map: { catalogId: null, bracketStages: [] }, thirdPlaceMatch: false });

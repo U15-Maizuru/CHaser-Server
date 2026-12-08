@@ -1,5 +1,6 @@
 // 大会運営の共有型: サーバーが運営パネルと観戦画面へ配信する状態と、その表示の指定。
 
+import type { RuleSet } from './protocol.js';
 import {
   hasQualifying,
   type MatchRules, type ParticipantConnection, type StageRules, type TournamentFormat,
@@ -57,6 +58,11 @@ export interface ResolvedParticipant {
   connection?:       ParticipantConnection;
   /** 表示用のプログラム名 */
   programName:       string | null;
+  /**
+   * 運営BOT (bot-then-bracket)。エントリーではないので、順位表・エントリー一覧からは外すこと。
+   * 配信ペイロードの participants にだけ現れる。
+   */
+  isBot?:            boolean;
 }
 
 export interface StandingRow {
@@ -75,9 +81,29 @@ export interface StandingRow {
   strikePoints:  number;
   /** totalPoints の内訳: 総取りボーナス */
   sweepPoints:   number;
+  /**
+   * 全試合の獲得アイテム数の合計 (素の個数)。交流大会ルールの得点式 (アイテム数×3±残りターン数)
+   * の根拠を運営・観客が確認できるよう、ルールセットによらず常に集計する。
+   */
+  items:          number;
+  /** 全試合の残りターン数の合計。交流大会ルールの得点式の根拠を確認するため常に集計する */
+  remainingTurns: number;
   rank:          number;
   /** タイブレークを尽くしても並び、同順位になった */
   tied:          boolean;
+}
+
+/**
+ * BOT対戦予選の勝敗マーク。全参加者が同じ BOT と1試合だけ戦うので、
+ * ○ (勝ち) / △ (引き分け) / × (負け) の1文字で足りる。
+ * バックエンドの結果CSV出力とフロントエンドの進行画面 (BotStageBoard) の両方が使う —
+ * 別々に書くと記号がずれる (実際に一方だけ ● のまま取り残されたことがある)。
+ */
+export function botResultMark(s: StandingRow): string {
+  if (s.played === 0) return '';
+  if (s.wins   > 0)   return '○';
+  if (s.draws  > 0)   return '△';
+  return '×';
 }
 
 /**
@@ -200,7 +226,7 @@ export interface TournamentAutoPlay {
   stoppedReason: string | null;
 }
 
-/** 予選グループ1つぶんの順位表 */
+/** 予選グループ1つぶんの順位表。bot-then-bracket では全参加者が入った1つだけ */
 export interface GroupStanding {
   group:          number;
   /** 'A' / 'B' … */
@@ -240,6 +266,43 @@ export interface QualifierSlot {
   bye:       boolean;
 }
 
+/**
+ * 決勝進出者の最終決定確認リストの1行 (予選のある形式)。
+ *
+ * 順位表の上位 `advancePerGroup` 人に、**その最下位と同順位で並んだ人を全員足した**もの。
+ * 運営はここから `excluded` を立てて人数を合わせる — 「自動判定を差し替える」(QualifierSlot)
+ * より、「多めに出して削る」方が同点の処理として直感的なので、BOT対戦予選ではこちらを使う。
+ */
+export interface QualifierCandidate {
+  participantId: string;
+  /** 順位表の順位 (同着で飛ぶ) */
+  rank:         number;
+  totalPoints:  number;
+  /** 同点がどこで割れた/割れなかったのかを運営がその場で読めるよう内訳も配る */
+  strikePoints: number;
+  itemPoints:   number;
+  /** 得点の根拠 (交流大会ルールのアイテム数×3±残りターン数) を確認できるよう、素の値も配る */
+  items:          number;
+  remainingTurns: number;
+  /** 運営が確認リストから削除した。取り消せるよう、行自体はリストに残る */
+  excluded:     boolean;
+  /** 通過ラインと並び、タイブレークでも決着しなかった = 運営が決めるべき */
+  onBorder:     boolean;
+}
+
+/**
+ * 確認リスト (削除されていない候補) が定員を何人超えているか。0以下なら確定してよい。
+ *
+ * BOT対戦予選の確定ボタンは「進行」タブの `BotQualifierSection` と、「今やること」の
+ * `NextActionCard` の両方に出る (前者は確認リストのすぐそば、後者はまず目に入る導線)。
+ * 別々に数えると、片方だけを直したときにボタンの有効・無効がずれる。
+ */
+export function qualifierOverCount(
+  candidates: QualifierCandidate[], advancePerGroup: number,
+): number {
+  return candidates.filter(c => !c.excluded).length - advancePerGroup;
+}
+
 export interface TournamentSummary {
   id:           string;
   name:         string;
@@ -268,6 +331,9 @@ export interface TournamentLane {
 export interface TournamentStatePayload {
   tournamentId: string;
   name:         string;
+  /** 得点計算・勝敗判定のルールセット。対戦画面 (MainWindow/PlayerSidePanel) が
+   *  得点の見せ方を出し分けるのに使う。TournamentDefinition.ruleSet の解決済み値 */
+  ruleSet:      RuleSet;
   match:        MatchRules;
   stage:        StageRules;
   participants: ResolvedParticipant[];
@@ -276,10 +342,16 @@ export interface TournamentStatePayload {
   standings:    StandingRow[] | null;
   /**
    * 予選のある形式のときのみ: 予選グループごとの順位表。
+   * bot-then-bracket では要素1つ (全参加者が入った単一グループ)。
    */
   groups:       GroupStanding[] | null;
   /** 予選のある形式のときのみ: 決勝トーナメントの枠と、そこに入る人 */
   qualifiers:   QualifierSlot[] | null;
+  /**
+   * 予選のある形式のときのみ: 決勝進出者の最終決定確認リスト。
+   * 予選が終わるまでは空配列 (順位が決まらないので候補を出しようがない)。
+   */
+  qualifierCandidates: QualifierCandidate[] | null;
   /**
    * 決勝進出者を運営が確定したか (予選のある形式のみ)。
    *

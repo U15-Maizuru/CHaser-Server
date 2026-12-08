@@ -13,6 +13,7 @@ import type { MapPlan, StageRules, TournamentDefinition, TournamentState } from 
 //   定義 (tournament.json)
 //     stage.map.catalogId / stage.map.bracketStages[]
 //     stage.groupMaps[]      … group-then-bracket。'random' は ID ではない
+//     stage.bot.map          … bot-then-bracket
 //   進行状態 (state.json)
 //     decisions.stageMaps / matchMaps / decidedRoundRobinMaps の値
 //     matches[].rematchMapCatalogId
@@ -49,6 +50,9 @@ export function rewriteDefinitionMapIds(def: TournamentDefinition, fn: Rewrite):
         ...stage, map,
         groupMaps: stage.groupMaps.map(id => (id === null || id === RANDOM ? id : fn(id))),
       };
+      break;
+    case 'bot-then-bracket':
+      next = { ...stage, map, bot: { ...stage.bot, map: rewriteNullable(stage.bot.map, fn) } };
       break;
     default:
       next = { ...stage, map };

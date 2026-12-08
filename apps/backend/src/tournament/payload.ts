@@ -1,21 +1,29 @@
 // 運営パネルと観戦画面へ配信する大会の状態を組み立てる。
 
 import type {
-  GroupStanding, ParticipantProgram, QualifierSlot, ResolvedParticipant,
+  GroupStanding, ParticipantProgram, QualifierCandidate, QualifierSlot, ResolvedParticipant,
   TournamentAutoPlay, TournamentBracketView, TournamentDisplayView, TournamentGroupView,
   TournamentLane, TournamentStatePayload,
 } from '@u15/ws-types';
 import {
-  advancePerGroupOf, hasQualifying, isGroupStageDone, nameDisplayOf, nameLabelOf, orderBySeed,
+  BOT_PARTICIPANT_ID, advancePerGroupOf, hasQualifying, isGroupStageDone, nameDisplayOf,
+  nameLabelOf, ruleSetOf, orderBySeed,
 } from '@u15/ws-types';
 import { getCatalogEntry } from '../programCatalog.js';
-import { computeGroupStandings, computeQualifiers } from './qualifiers.js';
+import { computeGroupStandings, computeQualifierCandidates, computeQualifiers } from './qualifiers.js';
 import { computeStandings } from './standings.js';
 import type { LoadedTournament } from './TournamentStore.js';
-import { groupsOf, leaguePointsOf } from './matchGraph.js';
+import { botDisplayName, groupsOf, leaguePointsOf, rankByOf } from './matchGraph.js';
 import { buildMapGuide, mapForThirdPlace, resolveStageMaps, stageLabelsOf } from './stageMaps.js';
 
-/** 配信する参加者一覧 (選手番号順) */
+/**
+ * 配信する参加者一覧。
+ *
+ * BOT対戦予選では**末尾に運営BOT を合成して足す**。BOT は `def.participants` に居ないので
+ * エントリー数・順位表・決勝トーナメントからは自動的に外れるが、試合の slot は普通の
+ * participant としてこの id を指す。おかげで armMatch・カード表示・CSV 書き出しは
+ * BOT を知らないまま動く。
+ */
 export function resolveParticipants(loaded: LoadedTournament): ResolvedParticipant[] {
   const resolve = (
     id: string, name: string, program: ParticipantProgram, seed: number,
@@ -26,7 +34,7 @@ export function resolveParticipants(loaded: LoadedTournament): ResolvedParticipa
     const entry = link ? getCatalogEntry(link.catalogId) : undefined;
     const cpu   = program?.kind === 'builtin';
     // 表に出す名前と所属は大会の nameDisplay で決まる。ここで1度だけ計算して配信する
-    // (表の側が設定を知らなくてよい)
+    // (表の側が設定を知らなくてよい。運営BOT は所属も氏名も無いので名前のまま)
     const label = nameLabelOf(
       { name, ...(fullName !== undefined ? { fullName } : {}), ...(affiliation !== undefined ? { affiliation } : {}) },
       nameDisplayOf(loaded.def));
@@ -42,17 +50,25 @@ export function resolveParticipants(loaded: LoadedTournament): ResolvedParticipa
     };
   };
 
-  return orderBySeed(loaded.def.participants).map((p, i) => {
+  const ordered = orderBySeed(loaded.def.participants).map((p, i) => {
     const r = resolve(p.id, p.name, p.program, i + 1, p.affiliation, p.fullName);
     return p.connection ? { ...r, connection: p.connection } : r;
   });
+
+  const botRules = loaded.def.stage.format === 'bot-then-bracket' ? loaded.def.stage.bot : null;
+  if (!botRules) return ordered;
+
+  // 運営BOT に所属は無い (エントリーではないので)
+  // seed 0 = 選手番号を持たない。BOT は組み合わせ表に載る存在ではない
+  const bot = resolve(BOT_PARTICIPANT_ID, botDisplayName(botRules), botRules.program, 0);
+  return [...ordered, { ...bot, isBot: true }];
 }
 
 /** 予選グループごとの順位表。予選を持たない形式では null */
 export function groupStandingsOf(loaded: LoadedTournament): GroupStanding[] | null {
   if (!hasQualifying(loaded.def.stage.format)) return null;
   return computeGroupStandings(
-    groupsOf(loaded.def), loaded.state.matches, leaguePointsOf(loaded.def),
+    groupsOf(loaded.def), loaded.state.matches, leaguePointsOf(loaded.def), rankByOf(loaded.def),
   );
 }
 
@@ -62,7 +78,17 @@ export function qualifiersOf(loaded: LoadedTournament): QualifierSlot[] | null {
   if (!groups) return null;
   return computeQualifiers(
     groups, loaded.state.matches, advancePerGroupOf(loaded.def.stage),
-    loaded.state.decisions.qualifiers,
+    loaded.state.decisions.qualifiers, loaded.state.decisions.exclusions,
+  );
+}
+
+/** 決勝進出者の最終決定確認リスト。予選を持たない形式では null */
+function qualifierCandidatesOf(loaded: LoadedTournament): QualifierCandidate[] | null {
+  const groups = groupStandingsOf(loaded);
+  if (!groups) return null;
+  return computeQualifierCandidates(
+    groups, loaded.state.matches, advancePerGroupOf(loaded.def.stage),
+    loaded.state.decisions.exclusions,
   );
 }
 
@@ -94,6 +120,7 @@ export function buildStatePayload(
   return {
     tournamentId: loaded.def.id,
     name:         loaded.def.name,
+    ruleSet:      ruleSetOf(loaded.def),
     match:        loaded.def.match,
     stage:        loaded.def.stage,
     participants,
@@ -104,6 +131,7 @@ export function buildStatePayload(
       : null,
     groups:       groupStandingsOf(loaded),
     qualifiers:   qualifiersOf(loaded),
+    qualifierCandidates: qualifierCandidatesOf(loaded),
     qualifiersConfirmed: qualifiersConfirmedOf(loaded),
     stageMaps:    resolveStageMaps(loaded),
     thirdPlaceMapId: mapForThirdPlace(loaded),

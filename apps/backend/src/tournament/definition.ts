@@ -1,4 +1,5 @@
 import type {
+  BotStageRules,
   LeaguePoints,
   LeagueRules,
   MapPlan,
@@ -7,6 +8,7 @@ import type {
   ParticipantConnection,
   ParticipantDef,
   ParticipantProgram,
+  RuleSet,
   StageRules,
   TournamentDefinition,
   TournamentFormat,
@@ -21,8 +23,10 @@ import {
 export class DefinitionError extends Error {}
 
 const FORMATS: TournamentFormat[] = [
-  'single-elimination', 'league', 'group-then-bracket',
+  'single-elimination', 'league', 'group-then-bracket', 'bot-then-bracket',
 ];
+
+const RULE_SETS: RuleSet[] = ['maizuru', 'koryu'];
 
 /**
  * 大会取り込み時のエラーは、大会一覧が名前だけで id を出さないぶん、フォルダ名 (id) しか
@@ -34,6 +38,18 @@ function tournamentLabel(o: Record<string, unknown>): string {
   const id   = typeof o['id']   === 'string' && o['id'].trim()   !== '' ? o['id'].trim()   : null;
   const label = name ?? id;
   return label ? `${label}: ` : '';
+}
+
+/** ruleSet 省略時は 'maizuru' (既存の大会と同じ挙動)。指定するなら既知の値のみ受け付ける */
+function readRuleSet(o: Record<string, unknown>): RuleSet {
+  const v = o['ruleSet'];
+  if (v === undefined || v === null) return 'maizuru';
+  if (typeof v !== 'string' || !RULE_SETS.includes(v as RuleSet)) {
+    throw new DefinitionError(
+      `${tournamentLabel(o)}ruleSet は ${RULE_SETS.map(r => `"${r}"`).join(' か ')} を指定してください (実際の値: ${String(v)})`,
+    );
+  }
+  return v as RuleSet;
 }
 
 /** nameDisplay 省略時は 'affiliation-player' (既存の大会と同じ見え方)。指定するなら既知の値のみ */
@@ -207,6 +223,17 @@ function parseLeaguePoints(v: unknown): LeaguePoints {
   };
 }
 
+function parseBotRules(v: unknown): BotStageRules {
+  const o = v === undefined || v === null ? {} : asRecord(v, 'stage.bot');
+  return {
+    program:         parseProgram(o['program'], 'stage.bot.program'),
+    name:            asIdOrNull(o['name']),
+    map:             asIdOrNull(o['map']),
+    // 0 = 先攻 / 1 = 後攻。それ以外の値は先攻に倒す
+    participantSide: o['participantSide'] === 1 ? 1 : 0,
+  };
+}
+
 /**
  * 形式ごとに意味を持つ設定だけを読む。他の形式の項目が書いてあっても黙って捨てる。
  *
@@ -235,6 +262,15 @@ function parseStageRules(format: TournamentFormat, v: unknown, matchDoubleMode: 
         qualifyingDoubleMode: asBool(o['qualifyingDoubleMode'], matchDoubleMode),
         groupScheduleMode:    o['groupScheduleMode'] === 'sequential' ? 'sequential' : 'parallel',
         groupMaps:            parseGroupMaps(o['groupMaps']),
+      };
+
+    case 'bot-then-bracket':
+      return {
+        format, map,
+        thirdPlaceMatch:      asBool(o['thirdPlaceMatch'], false),
+        bot:                  parseBotRules(o['bot']),
+        advanceCount:         asNumber(o['advanceCount'], DEFAULT_ADVANCE_PER_GROUP),
+        qualifyingDoubleMode: asBool(o['qualifyingDoubleMode'], matchDoubleMode),
       };
   }
 }
@@ -363,6 +399,38 @@ function validateGroupStage(
   }
 }
 
+/**
+ * BOT対戦予選の設定を検証する。
+ *
+ * この形式の根拠は「運営側はプログラムもマップも全参加者に対して同一」なので、
+ * **マップが決まっていないものは大会として成立しない** — ランダム生成のまま走らせると
+ * 参加者ごとに違う盤面になり、ポイントで順位を付ける前提が崩れる。
+ * BOT プログラム自体は当日割り当てを許す (参加者の未提出と同じ扱い)。
+ */
+function validateBotStage(
+  participants: ParticipantDef[],
+  stage: Extract<StageRules, { format: 'bot-then-bracket' }>,
+): void {
+  const { advanceCount } = stage;
+
+  if (!Number.isInteger(advanceCount) || advanceCount < 2) {
+    throw new DefinitionError(
+      `stage.advanceCount (決勝トーナメント進出人数) は2以上の整数である必要があります (実際の値: ${advanceCount})`,
+    );
+  }
+  if (participants.length < advanceCount) {
+    throw new DefinitionError(
+      `決勝トーナメント進出人数 ${advanceCount} に対して参加者が足りません (実際の人数: ${participants.length})`,
+    );
+  }
+  if (stage.bot.map === null && stage.map.catalogId === null) {
+    throw new DefinitionError(
+      'BOT対戦予選では全参加者が同じマップで戦う必要があります。'
+      + 'stage.bot.map か stage.map.catalogId でマップを指定してください',
+    );
+  }
+}
+
 export interface ParseOptions {
   /** id 省略時に使うフォルダ名 */
   fallbackId?: string;
@@ -387,6 +455,7 @@ export function parseTournamentDefinition(raw: unknown, opts: ParseOptions = {})
   }
 
   const name         = asString(o['name'] ?? id, 'name');
+  const ruleSet      = readRuleSet(o);
   const nameDisplay  = readNameDisplay(o);
   const participants = parseParticipants(o['participants']);
   const match        = readMatchRules(o);
@@ -395,19 +464,24 @@ export function parseTournamentDefinition(raw: unknown, opts: ParseOptions = {})
 
   const def: TournamentDefinition = {
     formatVersion: asNumber(o['formatVersion'], 1),
-    id, name, nameDisplay, match, stage, participants,
+    id, name, ruleSet, nameDisplay, match, stage, participants,
   };
 
   // 予選のある形式では、1回戦の決勝進出者は予選の結果で決まるので明示的な組み合わせ指定は
   // 意味を持たない。黙って無視すると「指定したのに効かない」になるため、はっきり断る
-  if (stage.format === 'group-then-bracket') {
-    validateGroupStage(participants, stage);
+  if (stage.format === 'group-then-bracket' || stage.format === 'bot-then-bracket') {
+    const what = stage.format === 'group-then-bracket'
+      ? { name: '予選リーグ + 決勝トーナメント', pairs: 'リーグごとに自動生成されます' }
+      : { name: 'BOT対戦予選 + 決勝トーナメント', pairs: '参加者ごとに BOT との1試合が自動生成されます' };
+
+    if (stage.format === 'group-then-bracket') validateGroupStage(participants, stage);
+    else                                       validateBotStage(participants, stage);
 
     if (o['bracket'] !== undefined && o['bracket'] !== null) {
-      throw new DefinitionError('予選リーグ + 決勝トーナメントでは bracket を指定できません (1回戦は予選の順位で決まります)');
+      throw new DefinitionError(`${what.name}では bracket を指定できません (1回戦は予選の順位で決まります)`);
     }
     if (o['schedule'] !== undefined && o['schedule'] !== null) {
-      throw new DefinitionError('予選リーグ + 決勝トーナメントでは schedule を指定できません (対戦カードはリーグごとに自動生成されます)');
+      throw new DefinitionError(`${what.name}では schedule を指定できません (対戦カードは${what.pairs})`);
     }
     return def;
   }

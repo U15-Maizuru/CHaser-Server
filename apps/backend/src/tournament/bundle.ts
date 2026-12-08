@@ -2,11 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Buffer } from 'node:buffer';
 import type { ParticipantDef, ParticipantProgram, TournamentDefinition } from '@u15/ws-types';
+import { BOT_PARTICIPANT_ID } from '@u15/ws-types';
 import { getCatalogEntry } from '../programCatalog.js';
 import { getMapCatalogEntry } from '../mapCatalog.js';
 import { replayDir, REPLAY_FILE_PATTERN } from '../log/ReplayLog.js';
 import { DEFAULT_ZIP_LIMITS, writeZip, type ZipWriteEntry } from './zip.js';
 import { tournamentRootDir, type LoadedTournament } from './TournamentStore.js';
+import { botDisplayName } from './matchGraph.js';
 import { collectMapIds } from './mapRefs.js';
 import {
   BUNDLE_REPLAY_DIR, BUNDLE_VERSION, BUNDLE_ZIP_LIMITS, type BundledMap, type BundleManifest,
@@ -101,7 +103,10 @@ export function buildTournamentBundle(
   const files:   ZipWriteEntry[] = [];
   const taken    = new Set<string>();
 
-  /** プログラム1つぶんを同梱し、tournament.json に残す指定を返す */
+  /**
+   * プログラム1つぶんを同梱し、tournament.json に残す指定を返す。
+   * 運営BOT (bot-then-bracket) も参加者と全く同じ扱いなので、この1関数を共用する。
+   */
   const bundleProgram = (
     id: string, name: string, program: ParticipantProgram, index: number,
   ): ParticipantProgram => {
@@ -150,6 +155,19 @@ export function buildTournamentBundle(
   // マップ ID はこの PC のライブラリでしか通じないので、ID はそのまま残し、実体を maps/ に同梱する。
   // 取り込み側が登録して新しい ID へ付け替える (mapRefs.ts)。
   const def: TournamentDefinition = { ...loaded.def, participants: bundled };
+
+  if (def.stage.format === 'bot-then-bracket') {
+    const bot = def.stage.bot;
+    def.stage = {
+      ...def.stage,
+      bot: {
+        ...bot,
+        program: bundleProgram(
+          BOT_PARTICIPANT_ID, botDisplayName(bot), bot.program, loaded.def.participants.length,
+        ),
+      },
+    };
+  }
 
   // バックアップのときは、進行状態が指すマップ (裁定で差し替えたもの・固定したランダムマップ) も要る。
   // 対戦中だった試合は取り込み後の bind で ready に戻るが、読んだだけの人にも

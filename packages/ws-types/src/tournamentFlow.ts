@@ -1,8 +1,9 @@
 import type { MatchRules, StageRules, TournamentFormat } from './tournamentDefinition.js';
 import type { TournamentMatch } from './tournamentMatch.js';
 import type { ResolvedParticipant, TournamentStatePayload } from './tournamentPayload.js';
-import { connectsFromOwnPc, hasBracket, hasQualifying } from './tournamentDefinition.js';
+import { advancePerGroupOf, connectsFromOwnPc, hasBotStage, hasBracket, hasQualifying } from './tournamentDefinition.js';
 import { compareByPlayOrder } from './tournamentMatch.js';
+import { qualifierOverCount } from './tournamentPayload.js';
 
 // 試合グラフから「今どうなっているか」を読み取る述語。
 //
@@ -123,6 +124,8 @@ export function isKnockoutMatch(format: TournamentFormat, m: TournamentMatch): b
  * 総当たり (勝ち点 → 合計ポイント → 直接対決でランキングする) 試合か。
  *
  * `league` は常に対象、`group-then-bracket` は予選の試合 (group を持つ) だけが対象。
+ * `bot-then-bracket` の予選は対象外 — 合計ポイントそのもので順位を付ける別形式で、
+ * 「全参加者が同じマップ」は `validateBotStage` が定義の時点で必須にしている。
  */
 export function isLeaguePointsMatch(format: TournamentFormat, m: TournamentMatch): boolean {
   return format === 'league' || (format === 'group-then-bracket' && m.group !== undefined);
@@ -138,7 +141,8 @@ export function doubleModeFor(
   def: { stage: StageRules; match: MatchRules }, m: TournamentMatch,
 ): boolean {
   const { stage } = def;
-  if (stage.format === 'group-then-bracket' && !isKnockoutMatch(stage.format, m)) {
+  if ((stage.format === 'group-then-bracket' || stage.format === 'bot-then-bracket')
+      && !isKnockoutMatch(stage.format, m)) {
     return stage.qualifyingDoubleMode;
   }
   return def.match.doubleMode;
@@ -180,8 +184,15 @@ export type OperatorAction =
   | { kind: 'confirm';             match: TournamentMatch }
   /** 割り当て済み。フッターの「ゲームスタート」を押す */
   | { kind: 'start';               match: TournamentMatch }
-  /** 予選が終わった。決勝進出者を確定する */
-  | { kind: 'confirm-qualifiers' }
+  /**
+   * 予選が終わった。決勝進出者を確定する。
+   *
+   * `over` は BOT対戦予選の確認リストが定員を何人超えているか (それ以外の形式は常に0)。
+   * 0より大きい間は運営に確定を押させない — 削る手段は「進行」タブの確認リスト
+   * (`BotQualifierSection`) にしか無いので、ここで無条件に確定できると
+   * 同点のボーダーを1人も削らずに決勝トーナメントへ進めてしまう。
+   */
+  | { kind: 'confirm-qualifiers'; over: number }
   /** 次の試合を準備する */
   | { kind: 'arm';                 match: TournamentMatch }
   /** 次の試合の出場者にプログラムが割り当たっていない */
@@ -216,7 +227,10 @@ export function nextOperatorAction(state: TournamentStatePayload): OperatorActio
 
   // ③ 予選が終わっていれば、決勝へ進む前に決勝進出者を確定する
   if (hasQualifying(format) && isGroupStageDone(state.matches) && !state.qualifiersConfirmed) {
-    return { kind: 'confirm-qualifiers' };
+    const over = hasBotStage(format)
+      ? qualifierOverCount(state.qualifierCandidates ?? [], advancePerGroupOf(state.stage))
+      : 0;
+    return { kind: 'confirm-qualifiers', over };
   }
 
   // ④ 次の試合を準備する (他のレーンが走らせている試合は候補から外す)
@@ -250,8 +264,19 @@ export function unassignedOf(
     .filter((p): p is ResolvedParticipant => p !== undefined && needsProgram(state, p));
 }
 
-/** まだプログラムが決まっていない参加者 */
+/** まだプログラムが決まっていない参加者 (運営BOT を含む) */
 export function allUnassigned(state: TournamentStatePayload): ResolvedParticipant[] {
   return state.participants.filter(p => needsProgram(state, p));
 }
 
+/**
+ * 対戦画面が今出している試合が、予選 (BOT対戦、group を持つ) か決勝トーナメントかを表す。
+ *
+ * 交流大会ルールは予選と決勝で得点式が違う (koryuScoring.ts) ため、対戦画面
+ * (PlayerSidePanel など) が得点の内訳をどちらの式で見せるかをこれで判定する。
+ * armedMatchId から引けなければ (大会に紐付いていない単発対戦など) null。
+ */
+export function armedMatchOf(state: TournamentStatePayload): TournamentMatch | null {
+  if (!state.armedMatchId) return null;
+  return state.matches.find(m => m.id === state.armedMatchId) ?? null;
+}

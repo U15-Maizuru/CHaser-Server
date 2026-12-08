@@ -327,3 +327,94 @@ describe('予選リーグ + 決勝トーナメント', () => {
     expect(() => parseGroup({ schedule: { pairs: [['p1', 'p2']] } })).toThrow(/schedule/);
   });
 });
+
+describe('BOT対戦予選 + 決勝トーナメント', () => {
+  const BOT_OK = {
+    name: 'BOT予選大会',
+    format: 'bot-then-bracket',
+    stage: { bot: { map: 'map-1' }, advanceCount: 4 },
+    participants: Array.from({ length: 6 }, (_, i) => ({
+      id: `p${i + 1}`, name: `T${i + 1}`, program: null,
+    })),
+  };
+
+  /** stage は1階層深いので、上書きも stage 単位でマージする */
+  const parseBot = (stage: Record<string, unknown> = {}, o: Record<string, unknown> = {}) =>
+    parseTournamentDefinition(
+      {
+        ...BOT_OK, ...o,
+        stage: { ...BOT_OK.stage, ...stage, bot: { ...BOT_OK.stage.bot, ...(stage['bot'] as object ?? {}) } },
+      },
+      { fallbackId: 'cup' },
+    );
+
+  const botStage = (stage: Record<string, unknown> = {}, o: Record<string, unknown> = {}) => {
+    const s = parseBot(stage, o).stage;
+    if (s.format !== 'bot-then-bracket') throw new Error('bot-then-bracket として読めていない');
+    return s;
+  };
+
+  it('最小構成を読める', () => {
+    const s = botStage();
+    expect(s.bot.map).toBe('map-1');
+    expect(s.advanceCount).toBe(4);
+  });
+
+  it('qualifyingDoubleMode は match.doubleMode と別に指定できる', () => {
+    expect(botStage()).toMatchObject({ qualifyingDoubleMode: true }); // match.doubleMode の既定 true に揃う
+    expect(botStage({ qualifyingDoubleMode: false })).toMatchObject({ qualifyingDoubleMode: false });
+  });
+
+  it('トップレベルに format が無く stage.format にしか無くても読める (エディタ UI が送る形)', () => {
+    const def = parseTournamentDefinition({
+      name: 'BOT予選大会',
+      stage: { format: 'bot-then-bracket', bot: { map: 'map-1' }, advanceCount: 4 },
+      participants: BOT_OK.participants,
+    }, { fallbackId: 'cup' });
+    expect(def.stage.format).toBe('bot-then-bracket');
+  });
+
+  it('bot.program を参加者と同じ書式で読む', () => {
+    expect(botStage({ bot: { program: { file: 'programs/bot.py' } } }).bot.program)
+      .toEqual({ kind: 'file', file: 'programs/bot.py' });
+    expect(botStage({ bot: { program: { builtin: 'cpu' } } }).bot.program)
+      .toEqual({ kind: 'builtin', builtin: 'cpu' });
+  });
+
+  it('bot.name は空文字なら null (既定名にフォールバックさせる)', () => {
+    expect(botStage({ bot: { name: '運営くん' } }).bot.name).toBe('運営くん');
+    expect(botStage({ bot: { name: '  ' } }).bot.name).toBeNull();
+  });
+
+  it('participantSide は 0 (先攻) が既定で、1 のときだけ後攻になる', () => {
+    expect(botStage().bot.participantSide).toBe(0);
+    expect(botStage({ bot: { participantSide: 1 } }).bot.participantSide).toBe(1);
+    // 想定外の値は先攻に倒す (壊れた定義でも読めなくしない)
+    expect(botStage({ bot: { participantSide: 7 } }).bot.participantSide).toBe(0);
+  });
+
+  it('マップが決まっていなければ弾く (全参加者同一条件がこの形式の根拠)', () => {
+    expect(() => parseBot({ bot: { map: null } })).toThrow(/同じマップ/);
+    // 大会全体の固定マップでもよい
+    expect(() => parseBot({ bot: { map: null }, map: { catalogId: 'map-9' } })).not.toThrow();
+  });
+
+  it('進出人数が2未満なら弾く (決勝が組めない)', () => {
+    expect(() => parseBot({ advanceCount: 1 })).toThrow(/advanceCount/);
+  });
+
+  it('進出人数に参加者が足りなければ弾く', () => {
+    expect(() => parseBot({ advanceCount: 4 }, {
+      participants: BOT_OK.participants.slice(0, 3),
+    })).toThrow(/参加者が足りません/);
+  });
+
+  it('BOT プログラム未提出は許す (当日割り当てるため)', () => {
+    expect(botStage().bot.program).toBeNull();
+  });
+
+  it('対戦カードは自動生成なので bracket / schedule は指定できない', () => {
+    expect(() => parseBot({}, { bracket: { slots: ['p1', 'p2'] } })).toThrow(/bracket/);
+    expect(() => parseBot({}, { schedule: { pairs: [['p1', 'p2']] } })).toThrow(/schedule/);
+  });
+});

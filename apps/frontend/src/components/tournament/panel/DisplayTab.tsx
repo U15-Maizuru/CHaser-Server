@@ -3,7 +3,7 @@ import type {
   TournamentStatePayload,
 } from '@u15/ws-types';
 import {
-  displayViewAvailable, hasBracket, hasQualifying, isListDisplayView,
+  displayViewAvailable, hasBotStage, hasBracket, hasQualifying, isListDisplayView,
   isTableDisplayView,
 } from '@u15/ws-types';
 import type { TournamentCommands } from '../../../hooks/useGameState';
@@ -113,7 +113,7 @@ export function DisplayTab({ state, commands, announcement, setAnnouncement, map
         </Row>
         {avail('groups') && (
           <Row label="表">
-            {view('groups', '予選リーグ表')}
+            {view('groups', hasBotStage(format) ? 'BOT対戦予選の表' : '予選リーグ表')}
             {view('bracket', '決勝トーナメント表')}
           </Row>
         )}

@@ -17,10 +17,10 @@ function person(i: number, extra: Partial<ResolvedParticipant> = {}): ResolvedPa
 
 function state(format: TournamentFormat, participants: ResolvedParticipant[]): TournamentStatePayload {
   return {
-    tournamentId: 'cup', name: 'テスト杯',
+    tournamentId: 'cup', name: 'テスト杯', ruleSet: 'maizuru',
     match: { doubleMode: false }, stage: stageRulesFor(format),
     participants, matches: [], standings: null, groups: null, qualifiers: null,
-    stageMaps: [], thirdPlaceMapId: null, mapGuide: { next: null, usages: [], randomUses: [] }, stageLabels: [],
+    qualifierCandidates: null, stageMaps: [], thirdPlaceMapId: null, mapGuide: { next: null, usages: [], randomUses: [] }, stageLabels: [],
     qualifiersConfirmed: false,
     displayView: 'participants', openingStartedAt: null, bracketView: 'auto', groupView: 'auto',
     autoPlay: { enabled: false, loop: false, announce: false, tieBreak: 'pause', stoppedReason: null },
@@ -40,6 +40,14 @@ describe('ParticipantListScreen', () => {
       expect(screen.getByText('5名')).toBeInTheDocument();
       for (const p of people) expect(screen.getByText(p.name)).toBeInTheDocument();
     });
+
+  it('運営BOT はエントリーではないので出さない', () => {
+    const people = [person(1), person(2), person(99, { name: '運営BOT', isBot: true })];
+    render(<ParticipantListScreen state={state('single-elimination', people)} displayTitle="U15 大会" />);
+
+    expect(screen.getByText('2名')).toBeInTheDocument();
+    expect(screen.queryByText('運営BOT')).toBeNull();
+  });
 
   it('所属・氏名・プレイヤー名を並べて出す', () => {
     const people = [person(1, { affiliation: '舞鶴中', fullName: '舞鶴太郎' }), person(2)];
