@@ -12,7 +12,7 @@ import { resolveMatches } from './progress.js';
 import { DefinitionError, parseTournamentDefinition } from './definition.js';
 import { listMapCatalogEntries } from '../mapCatalog.js';
 import { collectMapIds } from './mapRefs.js';
-import { buildMatches } from './matchGraph.js';
+import { buildMatches, contextOf, sanitizeDecisions } from './matchGraph.js';
 
 // 大会データの永続化。program-catalog / map-catalog と同じ「同期 fs + JSON」方式。
 //
@@ -59,6 +59,7 @@ function slotKey(ref: TournamentMatch['slotA']): string {
     case 'participant': return `p:${ref.participantId}`;
     case 'winner-of':   return `w:${ref.matchId}`;
     case 'loser-of':    return `l:${ref.matchId}`;
+    case 'group-rank':  return `g:${ref.group}:${ref.rank}`;
     case 'bye':         return 'bye';
   }
 }
@@ -75,7 +76,7 @@ function slotKey(ref: TournamentMatch['slotA']): string {
 function fingerprint(matches: TournamentMatch[]): string {
   return matches
     .map(m => [
-      m.id, m.stage, m.order,
+      m.id, m.stage, m.order, m.group ?? '-',
       [slotKey(m.slotA), slotKey(m.slotB)].sort().join(','),
     ].join('|'))
     .sort()
@@ -85,9 +86,9 @@ function fingerprint(matches: TournamentMatch[]): string {
 /**
  * 保存済みの進行状態が今の定義とまだ噛み合っているか。
  *
- * 定義から組み直したグラフと骨組み (id / 回戦 / 順序 / 両スロットの参照先) を
+ * 定義から組み直したグラフと骨組み (id / 回戦 / 順序 / 予選グループ / 両スロットの参照先) を
  * 突き合わせる。participant id だけの比較では「参加者はそのままでルールだけ変えた上書き」—
- * 3位決定戦の有無や総当たりの往復の切り替え — を検知できない。
+ * リーグ分けの入れ替えや進出人数の変更 — を検知できない。
  */
 function stateMatchesDefinition(def: TournamentDefinition, state: TournamentState): boolean {
   if (state.matches.length === 0) return false;
@@ -249,16 +250,21 @@ export function loadTournament(id: string): LoadedTournament | null {
   const { programs } = syncPrograms(rawDef, prev?.programs ?? {});
 
   // デモモードが振り直した選手番号を重ねる。**返す def は常にこの重ねたもの** —
-  // 組み合わせを読む所 (buildMatches / 参加者の表示順) がどこも同じ並びを見るため
+  // 組み合わせを読む所 (buildMatches / groupsOf / 参加者の表示順) がどこも同じ並びを見るため
   let def   = withSeedOrder(rawDef, prev?.seedOrder);
   let state: TournamentState;
   if (prev && stateMatchesDefinition(def, prev)) {
+    const decisions = sanitizeDecisions(def, prev.decisions);
     const startedAt = prev.startedAt ?? null;
     state = {
       ...prev,
       startedAt,
       programs,
-      matches: resolveMatches(prev.matches, Date.now(), { started: startedAt !== null }),
+      decisions,
+      matches: resolveMatches(
+        prev.matches, Date.now(),
+        contextOf(def, decisions.qualifiers, startedAt !== null),
+      ),
     };
   } else {
     // 定義と噛み合わない = 作り直し。振り直した並びも捨てて、定義のままの並びから組む

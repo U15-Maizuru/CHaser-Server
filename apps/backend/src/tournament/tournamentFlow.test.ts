@@ -4,9 +4,11 @@ import type {
   TournamentMatch, TournamentMatchResult, TournamentStatePayload,
 } from '@u15/ws-types';
 import {
-  DEFAULT_LEAGUE_POINTS, compareByPlayOrder, nextOperatorAction, nextReadyMatch, playedCountOf,
+  DEFAULT_LEAGUE_POINTS, blockedByQualifiers, isGroupStageDone, isKnockoutMatch,
+  isLeaguePointsMatch, compareByPlayOrder, nextOperatorAction, nextReadyMatch, playedCountOf,
 } from '@u15/ws-types';
 import { buildBracket } from './bracket.js';
+import { buildGroupStage } from './groupStage.js';
 import { confirmResult, captureResult, resolveMatches } from './progress.js';
 
 const OPTS = { thirdPlaceMatch: false };
@@ -212,6 +214,95 @@ describe('nextReadyMatch', () => {
   });
 });
 
+describe('isKnockoutMatch', () => {
+  const bracketMatch = resolveMatches(buildBracket(people(2), OPTS))[0]!;
+
+  it('リーグの試合は勝ち上がりでない (引き分けをそのまま確定できる)', () => {
+    expect(isKnockoutMatch('league', bracketMatch)).toBe(false);
+  });
+
+  it('トーナメントの試合は勝ち上がり', () => {
+    expect(isKnockoutMatch('single-elimination', bracketMatch)).toBe(true);
+  });
+
+  it('予選のある形式は group の有無で分ける (1つの大会に予選と決勝が同居する)', () => {
+    const ms = buildGroupStage(people(4), {
+      groupCount: 2, advancePerGroup: 1, doubleRoundRobin: false, thirdPlaceMatch: false,
+    });
+    const group   = ms.find(m => m.group !== undefined)!;
+    const bracket = ms.find(m => m.group === undefined)!;
+    expect(isKnockoutMatch('group-then-bracket', group)).toBe(false);
+    expect(isKnockoutMatch('group-then-bracket', bracket)).toBe(true);
+  });
+});
+
+describe('isLeaguePointsMatch', () => {
+  const bracketMatch = resolveMatches(buildBracket(people(2), OPTS))[0]!;
+
+  it('リーグの試合は対象', () => {
+    expect(isLeaguePointsMatch('league', bracketMatch)).toBe(true);
+  });
+
+  it('トーナメントの試合は対象外', () => {
+    expect(isLeaguePointsMatch('single-elimination', bracketMatch)).toBe(false);
+  });
+
+  it('予選リーグは group の有無で分ける (予選だけが対象)', () => {
+    const ms = buildGroupStage(people(4), {
+      groupCount: 2, advancePerGroup: 1, doubleRoundRobin: false, thirdPlaceMatch: false,
+    });
+    const group   = ms.find(m => m.group !== undefined)!;
+    const bracket = ms.find(m => m.group === undefined)!;
+    expect(isLeaguePointsMatch('group-then-bracket', group)).toBe(true);
+    expect(isLeaguePointsMatch('group-then-bracket', bracket)).toBe(false);
+  });
+
+});
+
+describe('isGroupStageDone', () => {
+  const groupMatches = () => resolveMatches(buildGroupStage(people(4), {
+    groupCount: 2, advancePerGroup: 1, doubleRoundRobin: false, thirdPlaceMatch: false,
+  }));
+
+  it('予選が1つでも残っていれば false', () => {
+    expect(isGroupStageDone(groupMatches())).toBe(false);
+  });
+
+  it('予選が無い大会では false (「終わった」とは言えない)', () => {
+    expect(isGroupStageDone(resolveMatches(buildBracket(people(4), OPTS)))).toBe(false);
+  });
+
+  it('予選を全部消化すれば true', () => {
+    let ms = groupMatches();
+    for (const m of ms.filter(x => x.group !== undefined)) ms = play(ms, m.id, 0);
+    expect(isGroupStageDone(ms)).toBe(true);
+  });
+});
+
+describe('blockedByQualifiers', () => {
+  const ms = resolveMatches(buildGroupStage(people(4), {
+    groupCount: 2, advancePerGroup: 1, doubleRoundRobin: false, thirdPlaceMatch: false,
+  }));
+  const group   = ms.find(m => m.group !== undefined)!;
+  const bracket = ms.find(m => m.group === undefined)!;
+
+  it('確定前は決勝トーナメントの試合を塞ぐ', () => {
+    expect(blockedByQualifiers('group-then-bracket', bracket, false)).toBe(true);
+  });
+
+  it('予選の試合は塞がない', () => {
+    expect(blockedByQualifiers('group-then-bracket', group, false)).toBe(false);
+  });
+
+  it('確定後は塞がない', () => {
+    expect(blockedByQualifiers('group-then-bracket', bracket, true)).toBe(false);
+  });
+
+  it('予選を持たない形式では常に塞がない', () => {
+    expect(blockedByQualifiers('single-elimination', bracket, false)).toBe(false);
+  });
+});
+
 // ── 運営が次に押すもの ────────────────────────────────────────────────────────
 
 const CPU: ResolvedParticipant = {
@@ -221,6 +312,13 @@ const CPU: ResolvedParticipant = {
 function stageOf(format: TournamentFormat): StageRules {
   const map = { catalogId: null, bracketStages: [] };
   if (format === 'league') return { format, map, league: { points: DEFAULT_LEAGUE_POINTS, doubleRoundRobin: false } };
+  if (format === 'group-then-bracket') {
+    return {
+      format, map, thirdPlaceMatch: false, groupCount: 2, advancePerGroup: 1,
+      league: { points: DEFAULT_LEAGUE_POINTS, doubleRoundRobin: false },
+      qualifyingDoubleMode: false, groupScheduleMode: 'parallel', groupMaps: [],
+    };
+  }
   return { format, map, thirdPlaceMatch: false };
 }
 
@@ -238,8 +336,9 @@ function payload(
     participants: people(8).map((p, i) => ({ ...CPU, id: p.id, name: p.name, seed: i + 1 })),
     matches,
     mapGuide: { next: null, usages: [], randomUses: [] },
-    standings: null,
-    displayView: 'auto', openingStartedAt: null, bracketView: 'auto',
+    standings: null, groups: null, qualifiers: null,
+    qualifiersConfirmed: false,
+    displayView: 'auto', openingStartedAt: null, bracketView: 'auto', groupView: 'auto',
     autoPlay: { enabled: false, loop: false, announce: false, tieBreak: 'pause', stoppedReason: null },
     stageMaps: [], thirdPlaceMapId: null, stageLabels: [],
     lanes: [{ roomId: 'room', primary: true, armedMatchId: null }],
@@ -296,5 +395,43 @@ describe('nextOperatorAction', () => {
     if (action.kind !== 'assign-programs') return;
     const next = nextReadyMatch(ms)!;
     expect(action.participants.map(p => p.id)).toEqual([next.resolvedA, next.resolvedB]);
+  });
+
+  describe('予選のある形式', () => {
+    // group-rank を解くには「どのリーグに誰がいるか」の文脈が要る
+    const CTX = { groups: [['p01', 'p03'], ['p02', 'p04']], rankBy: 'league-points' as const };
+    const build = () => resolveMatches(
+      buildGroupStage(people(4), {
+        groupCount: 2, advancePerGroup: 1, doubleRoundRobin: false, thirdPlaceMatch: false,
+      }), Date.now(), CTX);
+
+    /** 予選を全部 slotA の勝ちで終わらせる */
+    const finishGroups = () => {
+      let ms = build();
+      for (const m of ms.filter(x => x.group !== undefined)) {
+        ms = confirmResult(captureResult(ms, m.id, result(0), CTX), m.id, {}, Date.now(), CTX);
+      }
+      return ms;
+    };
+
+    it('予選が終われば決勝進出者の確定を促す', () => {
+      expect(nextOperatorAction(payload(finishGroups(), {}, 'group-then-bracket')))
+        .toEqual({ kind: 'confirm-qualifiers' });
+    });
+
+    it('確定すれば決勝トーナメントの試合を準備できる', () => {
+      const action = nextOperatorAction(
+        payload(finishGroups(), { qualifiersConfirmed: true }, 'group-then-bracket'));
+      expect(action.kind).toBe('arm');
+      if (action.kind !== 'arm') return;
+      expect(action.match.group).toBeUndefined();
+    });
+
+    it('予選の途中では予選の試合を案内する', () => {
+      const action = nextOperatorAction(payload(build(), {}, 'group-then-bracket'));
+      expect(action.kind).toBe('arm');
+      if (action.kind !== 'arm') return;
+      expect(action.match.group).toBeDefined();
+    });
   });
 });

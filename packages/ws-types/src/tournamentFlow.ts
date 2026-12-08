@@ -1,6 +1,7 @@
+import type { MatchRules, StageRules, TournamentFormat } from './tournamentDefinition.js';
 import type { TournamentMatch } from './tournamentMatch.js';
 import type { ResolvedParticipant, TournamentStatePayload } from './tournamentPayload.js';
-import { connectsFromOwnPc } from './tournamentDefinition.js';
+import { connectsFromOwnPc, hasBracket, hasQualifying } from './tournamentDefinition.js';
 import { compareByPlayOrder } from './tournamentMatch.js';
 
 // 試合グラフから「今どうなっているか」を読み取る述語。
@@ -60,7 +61,7 @@ export function playedCountOf(matches: TournamentMatch[]): Map<string, number> {
  * 実際の消化試合数の偏りとは別の軸。14人の準々決勝は上から 4人/3人/4人/3人 の
  * ブロックになるので、番号だけで決めると遅れている人を追い越す。
  *
- * リーグの試合は `no` を持たないので、組んだ順のまま。
+ * 予選 (`group` を持つ試合) は `no` を持たないので、組んだ順のまま。
  *
  * **消化試合数の差を1以内に収める規則ではない** — bye がある限り差2は構造的に起きる
  * (差の上界 = 初期位置の差 + 1)。
@@ -106,6 +107,66 @@ export function nextReadyMatches(
     .slice(0, Math.max(0, count));
 }
 
+/**
+ * 勝ち上がりの試合か (= 勝者不在のまま確定できない試合か)。
+ *
+ * 形式**と**試合の両方を見る:
+ *   league             … 勝ち上がりが無いので常に false (引き分けはそのまま確定できる)
+ *   single-elimination … 常に true
+ *   予選のある形式      … 1つの大会に予選と決勝が同居するので、group の有無で分ける
+ */
+export function isKnockoutMatch(format: TournamentFormat, m: TournamentMatch): boolean {
+  return hasBracket(format) && m.group === undefined;
+}
+
+/**
+ * 総当たり (勝ち点 → 合計ポイント → 直接対決でランキングする) 試合か。
+ *
+ * `league` は常に対象、`group-then-bracket` は予選の試合 (group を持つ) だけが対象。
+ */
+export function isLeaguePointsMatch(format: TournamentFormat, m: TournamentMatch): boolean {
+  return format === 'league' || (format === 'group-then-bracket' && m.group !== undefined);
+}
+
+/**
+ * その試合を先後入替の2ゲームで行うか。
+ *
+ * 予選のある形式は予選・決勝で別々に選べる (StageRules.qualifyingDoubleMode)。
+ * 対象が予選の試合かどうかは isKnockoutMatch と同じ基準 (group の有無) で判定する。
+ */
+export function doubleModeFor(
+  def: { stage: StageRules; match: MatchRules }, m: TournamentMatch,
+): boolean {
+  const { stage } = def;
+  if (stage.format === 'group-then-bracket' && !isKnockoutMatch(stage.format, m)) {
+    return stage.qualifyingDoubleMode;
+  }
+  return def.match.doubleMode;
+}
+
+/** 予選の節の数 (= 決勝トーナメントの stage に当たるゲタ)。予選が無ければ 0 */
+export function groupStageCount(matches: TournamentMatch[]): number {
+  return matches.reduce((max, m) => (m.group === undefined ? max : Math.max(max, m.stage + 1)), 0);
+}
+
+/** 予選を全部消化したか。予選が無ければ false (「終わった」とは言えない) */
+export function isGroupStageDone(matches: TournamentMatch[]): boolean {
+  const group = matches.filter(m => m.group !== undefined);
+  return group.length > 0 && group.every(m => m.status === 'done');
+}
+
+/**
+ * 決勝進出者の確定待ちで、その試合をまだ準備できないか。
+ *
+ * 自動判定は順位表の位置から必ず枠を埋めるので、確認を挟まないと同点の枠を誰も見ないまま
+ * 決勝が始まってしまう。バックエンドの armMatch もこの述語で弾く。
+ */
+export function blockedByQualifiers(
+  format: TournamentFormat, match: TournamentMatch, qualifiersConfirmed: boolean,
+): boolean {
+  return hasQualifying(format) && isKnockoutMatch(format, match) && !qualifiersConfirmed;
+}
+
 // ── 運営が次に押すもの ────────────────────────────────────────────────────────
 
 /**
@@ -119,6 +180,8 @@ export type OperatorAction =
   | { kind: 'confirm';             match: TournamentMatch }
   /** 割り当て済み。フッターの「ゲームスタート」を押す */
   | { kind: 'start';               match: TournamentMatch }
+  /** 予選が終わった。決勝進出者を確定する */
+  | { kind: 'confirm-qualifiers' }
   /** 次の試合を準備する */
   | { kind: 'arm';                 match: TournamentMatch }
   /** 次の試合の出場者にプログラムが割り当たっていない */
@@ -140,6 +203,7 @@ export function armedLaneMatchIds(state: TournamentStatePayload): Set<string> {
 }
 
 export function nextOperatorAction(state: TournamentStatePayload): OperatorAction {
+  const format = state.stage.format;
   const armedIds = armedLaneMatchIds(state);
 
   // ① 確定待ちが最優先。ここを飛ばすと次の試合を準備してしまう
@@ -150,15 +214,23 @@ export function nextOperatorAction(state: TournamentStatePayload): OperatorActio
   const armed = state.matches.find(m => armedIds.has(m.id));
   if (armed) return { kind: 'start', match: armed };
 
-  // ③ 次の試合を準備する (他のレーンが走らせている試合は候補から外す)
+  // ③ 予選が終わっていれば、決勝へ進む前に決勝進出者を確定する
+  if (hasQualifying(format) && isGroupStageDone(state.matches) && !state.qualifiersConfirmed) {
+    return { kind: 'confirm-qualifiers' };
+  }
+
+  // ④ 次の試合を準備する (他のレーンが走らせている試合は候補から外す)
   const next = nextReadyMatches(state.matches, 1, { busyIds: armedIds })[0];
   if (next) {
+    if (blockedByQualifiers(format, next, state.qualifiersConfirmed)) {
+      return { kind: 'idle', reason: '決勝進出者を確定すると、決勝トーナメントの試合を準備できます' };
+    }
     const missing = unassignedOf(state, next);
     if (missing.length > 0) return { kind: 'assign-programs', match: next, participants: missing };
     return { kind: 'arm', match: next };
   }
 
-  // ④ 全試合が終わった
+  // ⑤ 全試合が終わった
   if (state.matches.every(m => m.status === 'done')) return { kind: 'finished' };
 
   return { kind: 'idle', reason: '実施できる試合がありません' };

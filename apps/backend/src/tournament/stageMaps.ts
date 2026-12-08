@@ -6,25 +6,34 @@
 
 import type { TournamentMatch, TournamentMapGuide } from '@u15/ws-types';
 import {
-  compareByPlayOrder, isByeMatch, isConsolationMatch, nextReadyMatch, stageLabel,
+  compareByPlayOrder, groupLabel, groupStageCount, isByeMatch, isConsolationMatch, nextReadyMatch,
+  isLeaguePointsMatch, stageLabel,
 } from '@u15/ws-types';
 import type { LoadedTournament } from './TournamentStore.js';
 import { stageCountOf } from './matchGraph.js';
 
 /**
  * 回戦ごとの実効マップ (index = stage)。null は「大会の設定に従う」。
- * 運営中の差し替え (decisions.stageMaps) が定義 (MapPlan.bracketStages) に優先する。
+ *
+ * **index は予選と決勝を通した stage 番号で統一する。** 運営中の差し替え
+ * (decisions.stageMaps) も mapForStage への引数もこの番号なので、ここで index 空間を
+ * 分けると必ずズレる。予選の節ぶんのゲタを当てるのは、定義側 (MapPlan.bracketStages) の
+ * 読み出しだけ — 作成画面は決勝トーナメントの回戦しか出さないので決勝T相対で書かれている。
  */
 export function resolveStageMaps(loaded: LoadedTournament): (string | null)[] {
   const { def, state } = loaded;
   const count     = stageCountOf(state.matches);
   const authored  = def.stage.map.bracketStages;
   const overrides = state.decisions.stageMaps;
+  const offset    = groupStageCount(state.matches);
 
   return Array.from({ length: count }, (_, stage) => {
     const o = overrides[String(stage)];
     if (o !== undefined) return o;
-    return authored[stage] ?? null;
+    const authoredIndex = stage - offset;
+    // 予選の節は大会の設定 (MapPlan.catalogId / リーグごとのマップ) に従う
+    if (authoredIndex < 0) return null;
+    return authored[authoredIndex] ?? null;
   });
 }
 
@@ -33,14 +42,38 @@ export function resolveStageMaps(loaded: LoadedTournament): (string | null)[] {
  * 試合グラフから組み立てて配信ペイロードに載せる。
  */
 export function stageLabelsOf(loaded: LoadedTournament): string[] {
-  const count = stageCountOf(loaded.state.matches);
+  const { matches } = loaded.state;
+  const stageRules = loaded.def.stage;
+  const format = stageRules.format;
+  const count  = stageCountOf(matches);
 
   // リーグは勝ち上がりが無いので、stage は回戦ではなく節
-  if (loaded.def.stage.format === 'league') {
+  if (format === 'league') {
     return Array.from({ length: count }, (_, stage) => `第${stage + 1}節`);
   }
 
-  return Array.from({ length: count }, (_, stage) => stageLabel(stage, count));
+  const offset = groupStageCount(matches);
+  const bracketStages = count - offset;
+
+  // 予選リーグの「順次進行」では、stage 番号がリーグごとに連結されている
+  // (groupStage.ts) ので「予選 第N節」の通し番号だとリーグ2つめ以降がズレて見える。
+  // その stage を持つ試合から所属リーグを引き、リーグ内の相対節番号を出す
+  const qualifyingLabel = (stage: number): string => {
+    if (format === 'group-then-bracket' && stageRules.groupScheduleMode === 'sequential') {
+      const group = matches.find(m => m.stage === stage && m.group !== undefined)?.group;
+      if (group !== undefined) {
+        const groupStart = matches
+          .filter(m => m.group === group)
+          .reduce((min, m) => Math.min(min, m.stage), Number.POSITIVE_INFINITY);
+        return `${groupLabel(group)}リーグ 第${stage - groupStart + 1}節`;
+      }
+    }
+    return `予選 第${stage + 1}節`;
+  };
+
+  return Array.from({ length: count }, (_, stage) => (
+    stage >= offset ? stageLabel(stage - offset, bracketStages) : qualifyingLabel(stage)
+  ));
 }
 
 /** その回戦のマップ (再試合の指定を除いた実効値)。null ならランダム生成のまま */
@@ -74,11 +107,12 @@ export function mapForThirdPlace(loaded: LoadedTournament): string | null {
   return loaded.state.decisions.matchMaps[third.id] ?? mapForStage(loaded, third.stage);
 }
 
-// ── リーグ戦 (総当たり) のマップ ──────────────────────────────────────────
+// ── 総当たり (league / 予選リーグ) のマップ ─────────────────────────────────
 //
-// 上の「回戦ごとのマップ」とは別軸。あちらはトーナメント表の回戦専用。総当たりは
-// 「対戦カードごとに条件が変わってはいけない」ので、mapForStage/mapForMatch のような
-// stage 単位ではなく、常にリーグ全体で1つのマップに解決する。
+// 上の「回戦ごとのマップ」とは別軸。あちらはトーナメント表の回戦専用で、予選の節には
+// 触れない設計のまま (group-then-bracket の予選 stage は resolveStageMaps が常に null を
+// 返す)。総当たりは「対戦カードごとに条件が変わってはいけない」ので、mapForStage/mapForMatch
+// のような stage 単位ではなく、常にリーグ単位 (group) で解決する。
 
 export type RoundRobinMapPlan =
   | { kind: 'fixed';  catalogId: string }
@@ -96,8 +130,14 @@ export function roundRobinMapPlanFor(
   loaded: LoadedTournament, match: TournamentMatch,
 ): RoundRobinMapPlan | null {
   const { def } = loaded;
-  if (def.stage.format !== 'league') return null;
+  if (!isLeaguePointsMatch(def.stage.format, match)) return null;
 
+  if (def.stage.format === 'group-then-bracket' && match.group !== undefined) {
+    const perGroup = def.stage.groupMaps[match.group] ?? null;
+    if (perGroup === 'random') return { kind: 'random', decisionKey: String(match.group) };
+    if (typeof perGroup === 'string') return { kind: 'fixed', catalogId: perGroup };
+    // null → 大会全体の設定に従う (下へ)
+  }
   const globalFixed = def.stage.map.catalogId;
   if (globalFixed) return { kind: 'fixed', catalogId: globalFixed };
   return { kind: 'random', decisionKey: '*' };
@@ -121,9 +161,11 @@ function plannedMapOf(loaded: LoadedTournament, match: TournamentMatch): string 
   return mapForMatch(loaded, match);
 }
 
-/** マップの使い道の見出し (「準決勝」「リーグ戦」「3位決定戦」…) */
+/** マップの使い道の見出し (「準決勝」「予選 Aリーグ」「3位決定戦」…) */
 function mapUseLabel(loaded: LoadedTournament, match: TournamentMatch, stageLabels: string[]): string {
-  if (loaded.def.stage.format === 'league') return 'リーグ戦';
+  const format = loaded.def.stage.format;
+  if (format === 'league') return 'リーグ戦';
+  if (format === 'group-then-bracket' && match.group !== undefined) return `予選 ${groupLabel(match.group)}リーグ`;
   if (isConsolationMatch(match)) return '3位決定戦';
   return stageLabels[match.stage] ?? match.label;
 }

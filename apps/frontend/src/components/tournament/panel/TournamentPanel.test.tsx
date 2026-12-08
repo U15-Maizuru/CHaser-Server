@@ -303,9 +303,9 @@ describe('TournamentPanel — 「表示」タブ', () => {
   const tournament = (over: Record<string, unknown> = {}) => ({
     tournamentId: 'spring-cup', name: '春季カップ',
     match: { doubleMode: false }, stage: stageRulesFor('single-elimination'),
-    participants: [], matches: [], standings: null,
+    participants: [], matches: [], standings: null, groups: null, qualifiers: null,
     stageMaps: [], thirdPlaceMapId: null, mapGuide: { next: null, usages: [], randomUses: [] }, stageLabels: [],
-    displayView: 'auto', openingStartedAt: null, bracketView: 'auto',
+    qualifiersConfirmed: false, displayView: 'auto', openingStartedAt: null, bracketView: 'auto', groupView: 'auto',
     autoPlay: { enabled: false, loop: false, announce: false, tieBreak: 'pause', stoppedReason: null },
     lanes: [{ roomId: 'room', primary: true, armedMatchId: null }],
     armedMatchId: null, boundRoomId: 'room', updatedAt: 0,

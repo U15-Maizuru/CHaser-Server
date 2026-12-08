@@ -17,7 +17,7 @@ import type {
   TurnStartPayload,
 } from './protocol.js';
 import type { ReplaySpeed, ReplayStatePayload } from './replay.js';
-import type { AutoPlayTieBreak, TournamentBracketView, TournamentDisplayView, TournamentStatePayload } from './tournamentPayload.js';
+import type { AutoPlayTieBreak, TournamentBracketView, TournamentDisplayView, TournamentGroupView, TournamentStatePayload } from './tournamentPayload.js';
 
 // --- Commands (Frontend → Backend) ---
 
@@ -93,12 +93,18 @@ export type FrontendMessage =
    * stage 単位の指定では書き分けられない。null は「決勝と同じマップに戻す」
    */
   | { type: 'tournament_set_match_map';   payload: { matchId: string; mapCatalogId: string | null } }
+  /** 決勝進出者の手動差し替え。participantId: null は「自動判定に戻す」 */
+  | { type: 'tournament_set_qualifier';   payload: { group: number; rank: number; participantId: string | null; cascade?: boolean } }
+  /** 決勝進出者の確定。true になるまで観戦画面は予選の最終結果を出し続ける */
+  | { type: 'tournament_confirm_qualifiers'; payload: { confirmed: boolean } }
   /** 観戦画面に出すものを切り替える (運営席の表示とは連動しない) */
   | { type: 'tournament_set_display_view'; payload: { view: TournamentDisplayView } }
   /** オープニングの静止画から演出を流し始める (流している最中・流し終えたあとなら頭から流し直す) */
   | { type: 'tournament_play_opening' }
   /** 観戦画面のトーナメント表の型を切り替える (運営席の表示とは連動しない) */
   | { type: 'tournament_set_bracket_view'; payload: { view: TournamentBracketView } }
+  /** 観戦画面の予選リーグ表で出すリーグを切り替える (運営席の表示とは連動しない) */
+  | { type: 'tournament_set_group_view'; payload: { view: TournamentGroupView } }
   /**
    * 自動進行の切り替え。`loop` は「全試合が終わったら最初からやり直す」(デモモード)、
    * `announce` は「次の試合を準備する前にアナウンス画面を挟む」、

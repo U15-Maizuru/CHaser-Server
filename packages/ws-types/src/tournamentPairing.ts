@@ -110,3 +110,52 @@ export function stageLabel(stage: number, totalStages: number): string {
   if (fromLast === 2) return '準々決勝';
   return `${stage + 1}回戦`;
 }
+
+// --- 予選リーグの振り分け (純関数) ---
+//
+// seedOrder と同じ理由でここに置く。大会データ作成 UI が「自動で振り分け直す」で見せる並びは、
+// サーバーが tournament.json の group 省略時に作るのと寸分違わぬものでなければならない。
+
+/** 予選リーグの名前。0 → 'A', 1 → 'B' … 26個を超えたら 'AA' のように桁を増やす */
+export function groupLabel(group: number): string {
+  let n = Math.max(0, Math.trunc(group));
+  let s = '';
+  for (;;) {
+    s = String.fromCharCode(65 + (n % 26)) + s;
+    n = Math.floor(n / 26) - 1;
+    if (n < 0) return s;
+  }
+}
+
+/**
+ * 選手番号順に蛇行 (snake) 配分する。返り値の index = 選手番号-1、値 = リーグ番号。
+ *
+ * 4人2リーグなら [A, B, B, A] — 端から順に折り返すことで、強い順に並んでいる名簿を
+ * そのまま流し込んでも上位がどちらか一方のリーグへ偏らない。
+ *
+ * **人数が割り切れないときは前のリーグを多くする。** 蛇行の順番だけで決めると
+ * 5人3リーグで [A,B,C,C,B] = 1人/2人/2人 のように後ろが多くなることがあるため、
+ * 先に各リーグの定員 (前から順に1人ずつ多く配る) を決めておき、蛇行で当たった
+ * リーグが定員に達していたら、まだ空きのある一番前のリーグへ回す。
+ */
+export function autoGroupAssign(count: number, groupCount: number): number[] {
+  const g = Math.max(1, Math.trunc(groupCount));
+  const n = Math.max(0, count);
+
+  // 定員: 余りは前のリーグから1人ずつ
+  const capacity = Array.from({ length: g }, (_, k) =>
+    Math.floor(n / g) + (k < n % g ? 1 : 0));
+  const filled = new Array<number>(g).fill(0);
+
+  return Array.from({ length: n }, (_, i) => {
+    const cycle = Math.floor(i / g);
+    const pos   = i % g;
+    const snake = cycle % 2 === 0 ? pos : g - 1 - pos;
+
+    const target = filled[snake]! < capacity[snake]!
+      ? snake
+      : filled.findIndex((c, k) => c < capacity[k]!);
+    filled[target]!++;
+    return target;
+  });
+}

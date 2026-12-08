@@ -1,10 +1,15 @@
-// 大会定義から試合グラフを組み立て、それを解く文脈を作る。
+// 大会定義から試合グラフを組み立て、group-rank の枠を解決する文脈を作る。
+// 保存済みの運営の判断 (decisions) のうち、今の定義と噛み合わなくなったものを捨てるのもここ。
 
-import type { LeaguePoints, TournamentDefinition, TournamentMatch } from '@u15/ws-types';
-import { DEFAULT_LEAGUE_POINTS, leagueRulesOf } from '@u15/ws-types';
+import type { LeaguePoints, OperatorDecisions, TournamentDefinition, TournamentMatch } from '@u15/ws-types';
+import {
+  DEFAULT_LEAGUE_POINTS, advancePerGroupOf, hasQualifying, leagueRulesOf,
+} from '@u15/ws-types';
 import { buildBracket } from './bracket.js';
 import { buildLeague } from './league.js';
+import { assignGroups, buildGroupStage } from './groupStage.js';
 import { resolveMatches, type ResolveContext } from './progress.js';
+import { qualifierKey } from './qualifiers.js';
 import type { LoadedTournament } from './TournamentStore.js';
 
 // ── 試合グラフの構築 ────────────────────────────────────────────────────────
@@ -17,8 +22,8 @@ import type { LoadedTournament } from './TournamentStore.js';
 export function buildMatches(def: TournamentDefinition): TournamentMatch[] {
   const stage = def.stage;
   // 全形式でこの1つを使う。started: false が「まだ運営を開始していない」を表す
-  const fresh: ResolveContext = { started: false };
-  // トーナメントの先攻/後攻は、1ゲーム制のときだけ大会ごとに決定的なコイントスで決める
+  const fresh = contextOf(def, {}, false);
+  // 決勝トーナメントの先攻/後攻は、1ゲーム制のときだけ大会ごとに決定的なコイントスで決める
   // (2ゲーム制は今まで通り無変更。第2ゲームで自動的に先後が入れ替わるため元々問題にならない)
   const bracketSideSeed = def.match.doubleMode ? undefined : def.id;
 
@@ -31,6 +36,18 @@ export function buildMatches(def: TournamentDefinition): TournamentMatch[] {
       if (def.schedule?.pairs) opts.pairs = def.schedule.pairs;
       return resolveMatches(buildLeague(def.participants, opts), Date.now(), fresh);
     }
+    case 'group-then-bracket': {
+      const built = buildGroupStage(def.participants, {
+        groupCount:        stage.groupCount,
+        advancePerGroup:   stage.advancePerGroup,
+        doubleRoundRobin:  stage.league.doubleRoundRobin,
+        thirdPlaceMatch:   stage.thirdPlaceMatch,
+        balanceGroupSides: !stage.qualifyingDoubleMode,
+        bracketSideSeed,
+        groupScheduleMode: stage.groupScheduleMode,
+      });
+      return resolveMatches(built, Date.now(), fresh);
+    }
     case 'single-elimination': {
       const opts: Parameters<typeof buildBracket>[1] = {
         thirdPlaceMatch: stage.thirdPlaceMatch, sideSeed: bracketSideSeed,
@@ -41,13 +58,94 @@ export function buildMatches(def: TournamentDefinition): TournamentMatch[] {
   }
 }
 
+// ── group-rank の解決文脈 ──────────────────────────────────────────────────
+//
+// 「どのリーグに誰がいるか」「勝ち点は何点か」「運営が誰を差し替えたか」の3つ。
+// 組み立てをここ1箇所に閉じて、呼ぶ側が文脈を作り分けないようにする
+// (作り分けると、片方の経路だけ手動指定が効かないといった事故になる)。
+
+/** その予選グループに属する参加者 id (エントリー順)。予選を持たない形式では空 */
+export function groupsOf(def: TournamentDefinition): string[][] {
+  if (def.stage.format !== 'group-then-bracket') return [];
+  return assignGroups(def.participants, def.stage.groupCount).map(g => g.map(p => p.id));
+}
+
+export function contextOf(
+  def: TournamentDefinition,
+  overrides: Record<string, string | null>,
+  started = true,
+): ResolveContext {
+  if (!hasQualifying(def.stage.format)) return { started };
+  return {
+    groups:              groupsOf(def),
+    leaguePoints:        leaguePointsOf(def),
+    qualifierOverrides:  overrides,
+    started,
+  };
+}
+
 /** 順位表に使う勝ち点。持たない形式では既定値でよい (順位表を作らないため) */
 export function leaguePointsOf(def: TournamentDefinition): LeaguePoints {
   return leagueRulesOf(def.stage)?.points ?? DEFAULT_LEAGUE_POINTS;
 }
 
 export function resolveContextOf(loaded: LoadedTournament): ResolveContext {
-  return { started: loaded.state.startedAt !== null };
+  return contextOf(loaded.def, loaded.state.decisions.qualifiers, loaded.state.startedAt !== null);
+}
+
+/**
+ * 今の定義から見て意味を失った手動指定を捨てる。
+ *
+ * 参加者を入れ替えた・リーグ分けを変えた古い state.json を読んだとき、存在しない人を
+ * 指したままにすると armMatch が「参加者が見つかりません」で落ちる — しかも本番の
+ * 対戦直前に落ちる。読み込みの時点で黙って落としておく。
+ */
+export function sanitizeDecisions(
+  def: TournamentDefinition, decisions: OperatorDecisions,
+): OperatorDecisions {
+  const decidedRoundRobinMaps = sanitizeDecidedRoundRobinMaps(def, decisions.decidedRoundRobinMaps);
+
+  if (!hasQualifying(def.stage.format)) {
+    return {
+      ...decisions, qualifiers: {}, qualifiersConfirmed: false, decidedRoundRobinMaps,
+    };
+  }
+
+  const groups = groupsOf(def);
+
+  const qualifiers: Record<string, string | null> = {};
+  for (let g = 0; g < groups.length; g++) {
+    for (let rank = 1; rank <= advancePerGroupOf(def.stage); rank++) {
+      const key = qualifierKey(g, rank);
+      const v   = decisions.qualifiers[key];
+      if (typeof v === 'string' && groups[g]!.includes(v)) qualifiers[key] = v;
+    }
+  }
+
+  return {
+    ...decisions,
+    qualifiers,
+    decidedRoundRobinMaps,
+  };
+}
+
+/**
+ * group-then-bracket で groupCount が減ったときに孤立した決定値を捨てる。
+ * `'*'` (全リーグ共通のランダムマップ) は groupCount に関係なく常に残す。
+ */
+function sanitizeDecidedRoundRobinMaps(
+  def: TournamentDefinition, decided: Record<string, string>,
+): Record<string, string> {
+  if (def.stage.format !== 'group-then-bracket') return decided;
+  const { groupCount } = def.stage;
+
+  const result: Record<string, string> = {};
+  for (const [key, catalogId] of Object.entries(decided)) {
+    if (key === '*') { result[key] = catalogId; continue; }
+    const g = Number(key);
+    if (Number.isInteger(g) && g >= 0 && g < groupCount) result[key] = catalogId;
+  }
+  return result;
 }
 
 /** その大会の回戦数。試合グラフから数えるので league (節) でも破綻しない */

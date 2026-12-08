@@ -171,6 +171,7 @@ export class TournamentOrchestrator {
       displayView:  hasPlayedAnyMatch(revived) ? 'auto' : 'opening',
       openingStartedAt: null,
       bracketView:  'auto',
+      groupView:    'auto',
       autoPlay:     AUTO_PLAY_OFF,
       keepalive: setInterval(() => this.deps.rm.touchRoom(roomId), KEEPALIVE_MS),
     };
@@ -408,7 +409,7 @@ export class TournamentOrchestrator {
     return buildStatePayload(
       b.loaded, b.roomId, primaryLane(b).armedMatchId, b.displayView, b.autoPlay,
       b.lanes.map(l => ({ roomId: l.roomId, primary: l.primary, armedMatchId: l.armedMatchId })),
-      b.bracketView, b.openingStartedAt,
+      b.bracketView, b.groupView, b.openingStartedAt,
     );
   }
 

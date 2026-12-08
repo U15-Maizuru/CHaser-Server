@@ -15,6 +15,12 @@ import {
 /** シードが分からない枠 (bye)。比較上は最も下位に置く */
 const NO_SEED = Number.POSITIVE_INFINITY;
 
+/**
+ * 予選の順位を選手番号に見立てるときの桁。`(順位, リーグ番号)` の辞書順を1つの数にする。
+ * groupStage が決勝トーナメントのシードを (順位昇順, リーグ番号昇順) で並べるのと同じ順序。
+ */
+const GROUP_RANK_SPAN = 1000;
+
 /** 「どの対戦でもシード上位が勝ち上がる」と仮定したときの、その枠に入る選手の選手番号 */
 type ChalkPair = readonly [best: number, worst: number];
 
@@ -92,6 +98,7 @@ function matchNumbers(cards: readonly StageCard[]): number[] {
 function seedOfRef(ref: MatchSlotRef, seedOf: ReadonlyMap<string, number>): number {
   switch (ref.kind) {
     case 'participant': return seedOf.get(ref.participantId) ?? NO_SEED;
+    case 'group-rank':  return ref.rank * GROUP_RANK_SPAN + ref.group;
     default:            return NO_SEED;   // bye / winner-of / loser-of はここでは扱わない
   }
 }
@@ -247,7 +254,7 @@ function slotRef(participantId: string | null): MatchSlotRef {
 }
 
 /**
- * 文字列から決定的に真偽値を1つ決める (1ゲーム制のトーナメントで先攻・後攻を
+ * 文字列から決定的に真偽値を1つ決める (1ゲーム制の決勝トーナメントで先攻・後攻を
  * 「ランダムに見えるが再現性のある」形で割り当てるため)。
  *
  * **`Math.random()` を使わないこと。** `buildBracket` は `TournamentStore.buildMatches` から
@@ -270,6 +277,8 @@ function maybeSwapSides(
 /** 段をまたいで変わらない組み立ての条件 */
 interface BracketShape {
   totalStages: number;
+  /** stage 番号に足すゲタ (予選のうしろに置くとき)。**id と label は相対のまま** */
+  offset:      number;
   sideSeed:    string | undefined;
 }
 
@@ -287,7 +296,7 @@ function buildStage(
     const num = nums[order]!;
     const id  = matchId(stage, num - 1, shape.totalStages);
     return emptyMatch(
-      id, stage, order,
+      id, stage + shape.offset, order,
       matchLabel(stage, num - 1, cards.length, shape.totalStages, isWalkover(card.chalk)), num,
       ...maybeSwapSides(shape.sideSeed, id, card.slots[0], card.slots[1]),
     );
@@ -335,10 +344,11 @@ function thirdPlaceMatchOf(
   matches: TournamentMatch[], shape: BracketShape,
 ): TournamentMatch | null {
   if (shape.totalStages < 2) return null;
-  const semis = matches.filter(m => m.stage === shape.totalStages - 2);
+  // m.stage はゲタ込みなので、比較する側もゲタを足す
+  const semis = matches.filter(m => m.stage === shape.totalStages - 2 + shape.offset);
   if (semis.length !== 2) return null;
   return emptyMatch(
-    'THIRD', shape.totalStages - 1, 1, '3位決定戦', 0,
+    'THIRD', shape.totalStages - 1 + shape.offset, 1, '3位決定戦', 0,
     ...maybeSwapSides(
       shape.sideSeed, 'THIRD',
       { kind: 'loser-of', matchId: semis[0]!.id },
@@ -352,8 +362,20 @@ export interface BuildBracketOptions {
   /** 明示的な1回戦の並び。長さは2の冪、null は bye */
   slots?: (string | null)[];
   /**
+   * 1回戦の中身を参照で直接指定する (予選リーグの順位から勝ち上がる場合)。
+   * これを渡すと participants は使わない — 決勝トーナメントの出場者は組み立て時点では未定だから。
+   */
+  firstRoundRefs?: MatchSlotRef[];
+  /**
+   * stage 番号に足すゲタ (予選のうしろに置くとき)。
+   *
+   * **id と label は決勝トーナメント内の相対 stage のまま**にすること —
+   * ゲタを混ぜると matchId が 'SF1' ではなく 'R3M1' になってしまう。
+   */
+  stageOffset?: number;
+  /**
    * 指定すると、各試合の slotA/slotB を `sideCoin` で決定的にシャッフルする
-   * (1ゲーム制のトーナメント用)。省略時は今まで通り slotA が常に若い方の参照になる。
+   * (1ゲーム制の決勝トーナメント用)。省略時は今まで通り slotA が常に若い方の参照になる。
    * 大会ごとに割り当てを変えたいので、呼び出し側は `def.id` などを渡すこと。
    */
   sideSeed?: string;
@@ -384,6 +406,9 @@ function arrangeFirstRound(
   const arrange = (refs: MatchSlotRef[]) =>
     balanceBracketHalves(pointSymmetricBracketOrder(refs), ref => ref.kind === 'bye');
 
+  if (opts.firstRoundRefs && opts.firstRoundRefs.length > 0) {
+    return arrange(padToBracketSize([...opts.firstRoundRefs]));
+  }
   if (opts.slots && opts.slots.length > 0) {
     return padToBracketSize(opts.slots.map(slotRef));
   }
@@ -406,7 +431,9 @@ export function buildBracket(
   opts: BuildBracketOptions,
 ): TournamentMatch[] {
   const ordered = orderBySeed(participants);
-  if (ordered.length === 0) return [];
+  // 1回戦を参照で渡された場合は participants が空でも組み立てる
+  // (決勝トーナメントの出場者は予選が終わるまで決まらない)
+  if (ordered.length === 0 && !opts.firstRoundRefs) return [];
 
   const firstRound = arrangeFirstRound(ordered, opts);
   // 参加者1人。試合は成立しないので空のグラフを返す
@@ -414,6 +441,7 @@ export function buildBracket(
 
   const shape: BracketShape = {
     totalStages: Math.log2(firstRound.length),
+    offset:      opts.stageOffset ?? 0,
     sideSeed:    opts.sideSeed,
   };
   // 選手番号の引き当て。組み合わせ表の選手番号 = orderBySeed の並び順

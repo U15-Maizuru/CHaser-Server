@@ -3,7 +3,7 @@ import type { ParticipantDef, TournamentDefinition } from '@u15/ws-types';
 // デモモード (自動進行の「繰り返す」) で、繰り返すたびに組み合わせを変えるための純関数。
 //
 // 組み合わせは選手番号 (`ParticipantDef.seed`) の並びから自動で決まる。
-// 番号を振り直せば、1回戦の並び・リーグ戦の対戦順がまとめて変わる。
+// 番号を振り直せば、1回戦の並び・予選リーグの振り分け・リーグ戦の対戦順がまとめて変わる。
 //
 // **tournament.json は書き換えない。** 振り直した並びは `TournamentState.seedOrder` に持ち、
 // 読み込み時に定義へ重ねる (`withSeedOrder`)。定義側へ書き戻すと配布物が変わってしまうし、
@@ -12,12 +12,15 @@ import type { ParticipantDef, TournamentDefinition } from '@u15/ws-types';
 /**
  * 組み合わせを運営が手で決めているか。手で決めたものは、繰り返しでも勝手に崩さない。
  *
- * - `bracket.slots`     … トーナメントの1回戦の並び
+ * - `bracket.slots`     … 決勝トーナメントの1回戦の並び
  * - `schedule.pairs`    … リーグ戦の対戦カード
+ * - 参加者の `group`    … 予選リーグの振り分け (大会作成 UI は自動振り分けの結果も
+ *                          明示で書き出すので、UI 経由の大会は手動として扱われる)
  */
 export function isPairingManual(def: TournamentDefinition): boolean {
   if (def.bracket?.slots) return true;
-  return Boolean(def.schedule?.pairs);
+  if (def.schedule?.pairs) return true;
+  return def.participants.some(p => p.group !== undefined);
 }
 
 /**

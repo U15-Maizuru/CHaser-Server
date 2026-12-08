@@ -1,19 +1,27 @@
 import type {
+  LeaguePoints,
   MatchSlotRef,
   TournamentMatch,
   TournamentMatchResult,
 } from '@u15/ws-types';
+import { DEFAULT_LEAGUE_POINTS } from '@u15/ws-types';
+import { qualifierKey, resolveGroupRank } from './qualifiers.js';
 
 // 試合グラフの進行 (slot の解決・bye の自動確定・確定の取り消し) を行う純関数。
 // 入力の配列は破壊せず、常に新しい配列を返す。
 
 /**
- * 試合グラフを解くときの文脈。
+ * `group-rank` (予選リーグの N 位) を解く材料。予選を持たない大会では空でよい。
  *
  * resolveMatches は captureResult / confirmResult / discardResult / setWalkover /
  * reopenMatch のすべてから内部で呼ばれるので、この文脈もその全部を素通しで流れる。
  */
 export interface ResolveContext {
+  /** group番号 → 参加者id (エントリー順)。順位計算の決定性はこの並びに依存する */
+  groups?:             string[][];
+  leaguePoints?:       LeaguePoints;
+  /** 運営が差し替えた決勝進出者 (キーは `"<group>:<rank>"`) */
+  qualifierOverrides?: Record<string, string | null>;
   /**
    * 大会運営を開始しているか (`TournamentState.startedAt !== null`)。**省略時は true。**
    *
@@ -80,6 +88,21 @@ function resolveSlot(
       return { id: ref.participantId, bye: false, known: true };
     case 'bye':
       return { id: null, bye: true, known: true };
+    case 'group-rank': {
+      const groupIds = ctx.groups?.[ref.group];
+      // 文脈が無いなら「まだ分からない」に倒す。空配列として扱うと参加者0人と読めてしまい、
+      // 不戦勝として勝手に確定してしまう (文脈を渡し忘れた経路で静かに大会が壊れる)
+      if (groupIds === undefined) return UNKNOWN;
+      // **byId から取ること。** 引数の matches をそのまま見ると、このパスで bye が
+      // 自動確定したぶんや、まだ resolvedA/B が埋まっていない組み立て直後の状態を読んでしまう。
+      // 予選の stage は決勝トーナメントより必ず前なので、ここに来た時点で
+      // そのリーグの試合は全て byId に入っている (単一パスで解ける根拠)。
+      const groupMatches = [...byId.values()].filter(m => m.group === ref.group);
+      return resolveGroupRank(
+        groupIds, groupMatches, ctx.leaguePoints ?? DEFAULT_LEAGUE_POINTS, ref.rank,
+        ctx.qualifierOverrides?.[qualifierKey(ref.group, ref.rank)],
+      );
+    }
     case 'winner-of': {
       const src = byId.get(ref.matchId);
       if (!src) return UNKNOWN;
@@ -108,6 +131,7 @@ const RUNTIME_STATUSES = new Set(['armed', 'in_progress']);
  * 上流の結果が下流へ伝播するので、stage 昇順・order 昇順に1パスで解ける
  * (winner-of / loser-of は必ず自分より前の stage を指す)。
  * 3位決定戦だけは決勝と同じ stage に置いてあるが、参照先は準決勝 (前の stage) なので問題ない。
+ * `group-rank` も同じ — 予選リーグは決勝トーナメントより前の stage に置かれる。
  */
 export function resolveMatches(
   matches: TournamentMatch[], now = Date.now(), ctx: ResolveContext = {},
@@ -238,19 +262,33 @@ export function discardResult(
   )), Date.now(), ctx);
 }
 
-/** ある試合に (推移的に) 依存する試合の ID 集合。自分自身は含まない */
+/**
+ * ある試合に (推移的に) 依存する試合の ID 集合。自分自身は含まない。
+ *
+ * **`group-rank` 参照は「そのリーグの全試合」に依存している。** 予選の1試合が動けば順位表が
+ * 変わり、決勝トーナメントの1回戦の決勝進出者が変わりうるため。これを数えないと、確定済みの
+ * 準決勝の resolvedA/B だけが別人に書き換わり、「戦っていない相手に勝ったこと」になってしまう。
+ */
 export function downstreamOf(matches: TournamentMatch[], matchId: string): Set<string> {
   const sorted = [...matches].sort((a, b) => a.stage - b.stage || a.order - b.order);
   const hit    = new Set<string>([matchId]);
   const out    = new Set<string>();
 
+  // 巻き込まれた試合が属する予選リーグ。予選の試合しか group を持たないので、
+  // 同じリーグの他の試合が芋づるで入ることはない (リーグの試合は participant 参照しか持たない)
+  const groupHit = new Set<number>();
+  const start = matches.find(m => m.id === matchId);
+  if (start?.group !== undefined) groupHit.add(start.group);
+
   for (const m of sorted) {
     const refs = [m.slotA, m.slotB];
     const depends = refs.some(r =>
-      (r.kind === 'winner-of' || r.kind === 'loser-of') && hit.has(r.matchId));
+      ((r.kind === 'winner-of' || r.kind === 'loser-of') && hit.has(r.matchId))
+      || (r.kind === 'group-rank' && groupHit.has(r.group)));
     if (depends && m.id !== matchId) {
       hit.add(m.id);
       out.add(m.id);
+      if (m.group !== undefined) groupHit.add(m.group);
     }
   }
   return out;

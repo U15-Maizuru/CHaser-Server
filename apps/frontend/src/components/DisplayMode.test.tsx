@@ -143,9 +143,9 @@ function tournamentState(matches: TournamentMatch[], armedMatchId: string | null
       id: `p${i + 1}`, name, seed: i + 1,
       programCatalogId: null, builtinCpu: true, programName: '内蔵CPU',
     })),
-    matches, standings: null,
-    stageMaps: [], thirdPlaceMapId: null, mapGuide: { next: null, usages: [], randomUses: [] }, stageLabels: [],
-    displayView: 'auto', openingStartedAt: null, bracketView: 'auto', autoPlay: { enabled: false, loop: false, announce: false, tieBreak: 'pause', stoppedReason: null },
+    matches, standings: null, groups: null, qualifiers: null,
+    stageMaps: [], thirdPlaceMapId: null, mapGuide: { next: null, usages: [], randomUses: [] }, stageLabels: [], qualifiersConfirmed: false,
+    displayView: 'auto', openingStartedAt: null, bracketView: 'auto', groupView: 'auto', autoPlay: { enabled: false, loop: false, announce: false, tieBreak: 'pause', stoppedReason: null },
     lanes: [{ roomId: 'room', primary: true, armedMatchId }],
     armedMatchId, boundRoomId: 'room', updatedAt: 0,
   };

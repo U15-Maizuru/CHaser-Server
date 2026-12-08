@@ -5,6 +5,7 @@ import type {
   TournamentAutoPlay,
   TournamentBracketView,
   TournamentDisplayView,
+  TournamentGroupView,
   TournamentMatch,
 } from '@u15/ws-types';
 import type { RoomManager } from '../RoomManager.js';
@@ -55,6 +56,8 @@ export interface Binding {
   openingStartedAt: number | null;
   /** 観戦画面のトーナメント表の型。displayView とは別軸 */
   bracketView:  TournamentBracketView;
+  /** 観戦画面の予選リーグ表で出すリーグ。displayView とは別軸 */
+  groupView:    TournamentGroupView;
   /** 自動進行。プロセス内の状態なので bind のたびに切れている */
   autoPlay:     TournamentAutoPlay;
   keepalive:    ReturnType<typeof setInterval>;

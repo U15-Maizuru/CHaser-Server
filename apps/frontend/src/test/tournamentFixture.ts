@@ -26,5 +26,11 @@ function build(format: TournamentFormat): StageRules {
       return { format, map: MAP, thirdPlaceMatch: false };
     case 'league':
       return { format, map: MAP, league: LEAGUE };
+    case 'group-then-bracket':
+      return {
+        format, map: MAP, thirdPlaceMatch: false, league: LEAGUE,
+        groupCount: 2, advancePerGroup: 2, qualifyingDoubleMode: true,
+        groupScheduleMode: 'parallel', groupMaps: [],
+      };
   }
 }

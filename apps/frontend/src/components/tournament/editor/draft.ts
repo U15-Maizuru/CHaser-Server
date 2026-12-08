@@ -3,8 +3,8 @@ import type {
   StageRules, TournamentDefinition, TournamentFormat, TournamentStatePayload,
 } from '@u15/ws-types';
 import {
-  DEFAULT_LEAGUE_POINTS, connectionOf, hasThirdPlaceMatch, leagueRulesOf, nameDisplayOf,
-  orderBySeed, stageCountFor,
+  DEFAULT_LEAGUE_POINTS, autoGroupAssign, bracketSizeFor, connectionOf, groupLabel,
+  hasQualifying, hasThirdPlaceMatch, leagueRulesOf, nameDisplayOf, orderBySeed, stageCountFor,
 } from '@u15/ws-types';
 import { matchCountOf } from '../../../lib/bracketSlots';
 
@@ -17,6 +17,7 @@ import { matchCountOf } from '../../../lib/bracketSlots';
 export const FORMAT_LABEL: Record<TournamentFormat, string> = {
   'single-elimination': 'トーナメント (勝ち上がり)',
   'league':             'リーグ (総当たり)',
+  'group-then-bracket': '予選リーグ + 決勝トーナメント',
 };
 
 export const FORMATS = Object.keys(FORMAT_LABEL) as TournamentFormat[];
@@ -45,6 +46,8 @@ export interface DraftParticipant {
    * 選び直しに追従させ、一致しなくなったら手入力として保護する。保存対象ではない。
    */
   nameFromProgram?: string;
+  /** 所属する予選リーグ。undefined は「自動で振り分ける」 */
+  group?: number;
   /** この参加者の繋ぎ方。undefined は大会の既定 (`TournamentDraft.connection`) に従う */
   connection?: ParticipantConnection;
   /**
@@ -65,13 +68,27 @@ export interface TournamentDraft {
   connection: ParticipantConnection;
 
   doubleMode:       boolean;
+  /** 予選専用の doubleMode (group-then-bracket のみ意味を持つ) */
+  qualifyingDoubleMode: boolean;
   thirdPlaceMatch:  boolean;
   doubleRoundRobin: boolean;
   leaguePoints:     LeaguePoints;
   /** 大会全体の固定マップ。'' なら毎回ランダム生成 */
   mapCatalogId:     string;
-  /** index = トーナメントの回戦。'' は「大会の設定に従う」 */
+  /** index = 決勝トーナメントの回戦。'' は「大会の設定に従う」 */
   stageMaps:        string[];
+  /**
+   * 予選リーグの各リーグのマップ (group-then-bracket のみ意味を持つ)。index = group。
+   * '' は「大会の設定に従う」、'random' は「このリーグだけランダム生成に固定」、
+   * それ以外はライブラリの catalogId。同じリーグ内は必ず同じマップになる。
+   */
+  groupMaps:        string[];
+
+  groupCount:   number;
+  /** 各リーグから決勝トーナメントへ進む人数 (group-then-bracket のみ意味を持つ) */
+  advanceCount: number;
+  /** 複数予選リーグの進行順序 (group-then-bracket のみ意味を持つ) */
+  groupScheduleMode: 'parallel' | 'sequential';
 
   participants:  DraftParticipant[];
   manualBracket: boolean;
@@ -117,9 +134,10 @@ export function emptyDraft(id = defaultId()): TournamentDraft {
   return {
     id, name: '', format: 'single-elimination', nameDisplay: 'affiliation-player',
     connection: 'process',
-    doubleMode: true, thirdPlaceMatch: false, doubleRoundRobin: false,
+    doubleMode: true, qualifyingDoubleMode: true, thirdPlaceMatch: false, doubleRoundRobin: false,
     leaguePoints: DEFAULT_LEAGUE_POINTS,
-    mapCatalogId: '', stageMaps: [],
+    mapCatalogId: '', stageMaps: [], groupMaps: [],
+    groupCount: 2, advanceCount: 2, groupScheduleMode: 'parallel',
     participants: [], manualBracket: false, slots: [],
   };
 }
@@ -159,17 +177,30 @@ export function draftFromDefinition(
     connection:  connectionOf(def.match),
 
     doubleMode:       def.match.doubleMode,
+    qualifyingDoubleMode:
+      stage.format === 'group-then-bracket'
+        ? stage.qualifyingDoubleMode
+        : d.qualifyingDoubleMode,
     thirdPlaceMatch:  hasThirdPlaceMatch(stage),
     doubleRoundRobin: league?.doubleRoundRobin ?? d.doubleRoundRobin,
     leaguePoints:     league?.points ?? d.leaguePoints,
     mapCatalogId:     stage.map.catalogId ?? '',
     stageMaps:        stage.map.bracketStages.map(m => m ?? ''),
+    groupMaps:        stage.format === 'group-then-bracket'
+      ? stage.groupMaps.map(m => m ?? '')
+      : d.groupMaps,
+
+    groupCount: stage.format === 'group-then-bracket' ? stage.groupCount : d.groupCount,
+    advanceCount: stage.format === 'group-then-bracket' ? stage.advancePerGroup : d.advanceCount,
+    groupScheduleMode:
+      stage.format === 'group-then-bracket' ? stage.groupScheduleMode : d.groupScheduleMode,
 
     participants: ordered.map((p): DraftParticipant => {
       const base: Omit<DraftParticipant, 'program'> = {
         key: p.id, id: p.id, name: p.name,
         fullName: p.fullName ?? '', affiliation: p.affiliation ?? '',
       };
+      if (p.group !== undefined) base.group = p.group;
       if (p.connection !== undefined) base.connection = p.connection;
       if (p.code !== undefined) base.code = p.code;
       return { ...base, ...toChoice(p.program, assigned.get(p.id)) };
@@ -218,6 +249,7 @@ export function definitionFromDraft(d: TournamentDraft, opts: { dropCodes?: bool
     ...(p.fullName.trim() === '' ? {} : { fullName: p.fullName.trim() }),
     ...(p.affiliation.trim() === '' ? {} : { affiliation: p.affiliation.trim() }),
     seed:    i + 1,
+    ...(d.format === 'group-then-bracket' ? { group: groupOf(d, i) } : {}),
     // 大会の既定と同じなら書かない (既定を変えたときに一緒に変わるように)
     ...(p.connection !== undefined && p.connection !== d.connection ? { connection: p.connection } : {}),
     ...(p.code !== undefined && !opts.dropCodes ? { code: p.code } : {}),
@@ -255,6 +287,18 @@ function stageRulesFromDraft(d: TournamentDraft, map: MapPlan): StageRules {
       return { format: d.format, map, thirdPlaceMatch: d.thirdPlaceMatch };
     case 'league':
       return { format: d.format, map, league };
+    case 'group-then-bracket':
+      return {
+        format: d.format, map, thirdPlaceMatch: d.thirdPlaceMatch, league,
+        groupCount: d.groupCount, advancePerGroup: d.advanceCount,
+        qualifyingDoubleMode: d.qualifyingDoubleMode,
+        groupScheduleMode: d.groupScheduleMode,
+        // リーグ数ぶんだけ保存する (参加者を減らしてリーグ数が減ったときの残骸を持ち越さない)
+        groupMaps: Array.from({ length: d.groupCount }, (_, i) => {
+          const v = d.groupMaps[i];
+          return v === 'random' ? 'random' : (v || null);
+        }),
+      };
   }
 }
 
@@ -271,23 +315,60 @@ export function libraryAssignments(d: TournamentDraft): Record<string, string | 
 
 // ── 派生値 ────────────────────────────────────────────────────────────────────
 
-/** トーナメントの回戦数。参加者数だけで決まる (bracketSizeFor の log2)。リーグは 0 */
+/**
+ * 予選リーグの自動振り分け。
+ *
+ * **バックエンドの group 省略時と同じ関数を使うこと** — 二重定義するとズレる。
+ * 表示順 = 選手番号順なので、蛇行配分はその並びにそのまま当たる。
+ */
+export function autoGroupsOf(d: TournamentDraft): number[] {
+  return autoGroupAssign(d.participants.length, d.groupCount);
+}
+
+function groupOf(d: TournamentDraft, i: number): number {
+  return d.participants[i]?.group ?? autoGroupsOf(d)[i] ?? 0;
+}
+
+/**
+ * 決勝トーナメントの回戦数。参加者数だけで決まる (bracketSizeFor の log2)。
+ *
+ * 予選の節数は参加者数だけでは決まらないので数えない (backend が解決する)。
+ * 回戦ごとのマップの index も決勝トーナメント相対。
+ */
 export function bracketStageCount(d: TournamentDraft): number {
   switch (d.format) {
     case 'single-elimination': return stageCountFor(d.participants.length);
+    case 'group-then-bracket': return stageCountFor(d.groupCount * d.advanceCount);
     case 'league':             return 0;
   }
 }
 
 /** 全部で何試合になるかの見積り (フォームのプレビュー) */
 export function previewMatchCount(d: TournamentDraft): number {
-  return matchCountOf(d.format, d.participants.length, {
+  const n = d.participants.length;
+  if (d.format === 'group-then-bracket') {
+    const sizes = Array.from({ length: d.groupCount }, (_, g) =>
+      autoGroupsOf(d).filter(x => x === g).length);
+    const league = sizes.reduce((sum, k) => sum + (k * (k - 1)) / 2, 0)
+      * (d.doubleRoundRobin ? 2 : 1);
+    return league + bracketMatches(d.groupCount * d.advanceCount, d.thirdPlaceMatch);
+  }
+  return matchCountOf(d.format, n, {
     thirdPlaceMatch: d.thirdPlaceMatch, doubleRoundRobin: d.doubleRoundRobin,
   });
 }
 
-/** エディタ下部プレビューの「何ゲーム制か」の文言 */
+function bracketMatches(entrants: number, thirdPlaceMatch: boolean): number {
+  const size = bracketSizeFor(entrants);
+  return (size < 2 ? 0 : size - 1) + (thirdPlaceMatch && size >= 4 ? 1 : 0);
+}
+
+/** エディタ下部プレビューの「何ゲーム制か」の文言。予選・決勝で違うときは内訳を出す */
 export function doubleModeSummary(d: TournamentDraft): string {
+  const g = (v: boolean) => (v ? '2' : '1');
+  if (hasQualifying(d.format) && d.qualifyingDoubleMode !== d.doubleMode) {
+    return `（予選${g(d.qualifyingDoubleMode)}ゲーム・決勝${g(d.doubleMode)}ゲーム）`;
+  }
   return d.doubleMode ? '（各2ゲーム）' : '';
 }
 
@@ -335,5 +416,18 @@ export function validateDraft(d: TournamentDraft, opts: ValidateOptions): string
     }
   }
 
+  if (d.format === 'group-then-bracket') {
+    if (d.participants.length < d.groupCount * 2) {
+      return `予選${d.groupCount}リーグには最低${d.groupCount * 2}人の参加者が必要です`;
+    }
+    const sizes = Array.from({ length: d.groupCount }, (_, g) =>
+      d.participants.filter((_, i) => groupOf(d, i) === g).length);
+    const empty = sizes.findIndex(k => k < 2);
+    if (empty >= 0) return `${groupLabel(empty)}リーグの参加者が2人未満です`;
+    const short = sizes.findIndex(k => k < d.advanceCount);
+    if (short >= 0) {
+      return `${groupLabel(short)}リーグの人数 (${sizes[short]}人) が進出人数 ${d.advanceCount} に足りません`;
+    }
+  }
   return null;
 }

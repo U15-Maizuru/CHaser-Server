@@ -6,10 +6,10 @@ import type { TournamentMatch } from './tournamentMatch.js';
  * 運営が当日その場で下した判断。
  *
  * **配布物である tournament.json ではなく state.json 側に持つ。** マップ・プログラムの
- * catalogId はこの PC のライブラリでしか通じないため。
+ * catalogId はこの PC のライブラリでしか通じず、進出者の差し替えは進行に紐づくため。
  */
 export interface OperatorDecisions {
-  /** 差し替えた回戦ごとのマップ (キーは stage の10進表記) */
+  /** 差し替えた回戦ごとのマップ (キーは予選込みの通し stage の10進表記) */
   stageMaps:           Record<string, string | null>;
   /**
    * 差し替えた試合ごとのマップ (キーは matchId)。3位決定戦は決勝と同じ stage を共有するため
@@ -17,15 +17,25 @@ export interface OperatorDecisions {
    * 未指定 (キーなし) は「同じ stage のマップに従う」。
    */
   matchMaps:           Record<string, string>;
+  /** 差し替えた決勝進出者 (キーは `"<group>:<rank>"`)。自動判定より優先する */
+  qualifiers:          Record<string, string | null>;
   /**
-   * 総当たり (league) で自動的に決めたランダムマップ (初回決定時に固定・以後使い回す)。
-   * key は常に `'*'`。
+   * 「この決勝進出者で決勝を始める」と確定したか。
+   *
+   * 予選が終わっていない状態では意味を持たない (payload では常に false に倒す) ので、
+   * 巻き戻しのたびにこのフラグを消して回る必要はない。
+   */
+  qualifiersConfirmed: boolean;
+  /**
+   * 総当たり (league / 予選リーグ) で自動的に決めたランダムマップ (初回決定時に固定・以後使い回す)。
+   * key: `league` 形式は常に `'*'`。`group-then-bracket` はリーグごとに決めた場合は group番号
+   * (10進文字列)、全リーグ共通で決めた場合は `'*'`。
    */
   decidedRoundRobinMaps: Record<string, string>;
 }
 
 export const NO_OPERATOR_DECISIONS: OperatorDecisions = {
-  stageMaps: {}, matchMaps: {},
+  stageMaps: {}, matchMaps: {}, qualifiers: {}, qualifiersConfirmed: false,
   decidedRoundRobinMaps: {},
 };
 
