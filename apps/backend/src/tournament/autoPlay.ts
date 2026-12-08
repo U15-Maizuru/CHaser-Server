@@ -4,7 +4,9 @@ import type {
   TournamentFormat,
   TournamentMatch,
 } from '@u15/ws-types';
-import { hasBracket, nextReadyMatches } from '@u15/ws-types';
+import {
+  hasQualifying, isKnockoutMatch, nextReadyMatches,
+} from '@u15/ws-types';
 
 // オートプレイ (自動進行) の「次の一手」を決める純関数。
 //
@@ -30,6 +32,8 @@ export interface AutoPlayDelaysMs {
   nextRound:  number;
   /** 最終結果の画面を見せてから、結果を確定するまで */
   confirm:    number;
+  /** 予選リーグの最終順位を見せてから、決勝進出者を確定するまで */
+  qualifiers: number;
   /** 表彰画面を見せてから、進行を最初に戻すまで (デモモード) */
   restart:    number;
 }
@@ -40,6 +44,7 @@ export const DEFAULT_AUTO_PLAY_DELAYS_MS: AutoPlayDelaysMs = {
   start:       5_000,
   nextRound:   6_000,
   confirm:     8_000,
+  qualifiers: 12_000,
   restart:    20_000,
 };
 
@@ -55,6 +60,7 @@ export type AutoPlayAction =
    * この関数は純関数のままにしたいので、乱数は実行側 (autoPlayRunner) が引く
    */
   | { kind: 'confirm-by-lot'; matchId: string }
+  | { kind: 'confirm-qualifiers' }
   | { kind: 'restart' }
   /** 全試合が終わり、繰り返さないので自動進行を終える */
   | { kind: 'finish' }
@@ -65,6 +71,8 @@ export interface AutoPlayInput {
   matches:             TournamentMatch[];
   armedMatchId:        string | null;
   format:              TournamentFormat;
+  qualifiersConfirmed: boolean;
+  groupStageDone:      boolean;
   /** ServerManager の今の状態 (フェーズ・接続状況・消化したゲーム数・アナウンス) */
   status:              ServerStatusPayload;
   loop:                boolean;
@@ -74,7 +82,7 @@ export interface AutoPlayInput {
   tieBreak:            AutoPlayTieBreak;
   /** **このレーン以外**が実行中の試合。準備の候補から外し、その結果の確定もそのレーンに任せる */
   otherArmedIds:       readonly string[];
-  /** 主レーンか。**大会全体に効く一手 (アナウンス・デモの作り直し) は主レーンだけが出す** */
+  /** 主レーンか。**大会全体に効く一手 (決勝進出者の確定・アナウンス・デモの作り直し) は主レーンだけが出す** */
   primary:             boolean;
 }
 
@@ -87,6 +95,7 @@ export function delayFor(kind: AutoPlayAction['kind'], delays: AutoPlayDelaysMs)
     case 'next-round':         return delays.nextRound;
     case 'confirm':
     case 'confirm-by-lot':     return delays.confirm;
+    case 'confirm-qualifiers': return delays.qualifiers;
     case 'restart':            return delays.restart;
     // 進行を止めるだけなので待つ意味が無い
     case 'finish':
@@ -112,7 +121,7 @@ export function nextAutoPlayAction(i: AutoPlayInput): AutoPlayAction | null {
     // 勝ち上がりの同点は公式ルールでは「マップを変更して再試合」か審判裁定。
     // どちらも運営の判断なので、既定では勝手に決めずに止まる。
     // 運営が `tieBreak: 'random'` を選んでいるときだけ、抽選で決めて先へ進む
-    if (awaiting.result?.winnerSide == null && hasBracket(i.format)) {
+    if (awaiting.result?.winnerSide == null && isKnockoutMatch(i.format, awaiting)) {
       if (i.tieBreak === 'random') return { kind: 'confirm-by-lot', matchId: awaiting.id };
       return {
         kind:   'pause',
@@ -138,7 +147,17 @@ export function nextAutoPlayAction(i: AutoPlayInput): AutoPlayAction | null {
     return st.clients.every(c => c.state === 'ready') ? { kind: 'start' } : null;
   }
 
-  // ③ 次の試合を準備する。アナウンスを挟む設定なら、その前に観戦画面へ出す。
+  // ③ 予選が終わっていれば、決勝進出者を確定して決勝トーナメントへ進む。
+  //    観戦画面はここが確定するまで予選の最終結果を出し続けるので、
+  //    qualifiers の待機時間がそのまま「順位表を見せる時間」になる。
+  //
+  //    **ボーダーが同点でも止めない。** 自動判定は順位表の並び順で必ず決定的に枠を埋めるので、
+  //    運営が居なくても大会は完走する。同点を人が決め直したいときは自動進行を切る運用。
+  if (i.primary && hasQualifying(i.format) && i.groupStageDone && !i.qualifiersConfirmed) {
+    return { kind: 'confirm-qualifiers' };
+  }
+
+  // ④ 次の試合を準備する。アナウンスを挟む設定なら、その前に観戦画面へ出す。
   //    出したあとは status.announcement.visible が立つのでここを素通りし、次の呼び出しで
   //    arm に落ちる (armMatch がアナウンスを消すので、次の試合ではまた出る)。
   //    **文面が空なら挟まない** — 真っ白な画面を数秒出すだけになるため
@@ -152,7 +171,7 @@ export function nextAutoPlayAction(i: AutoPlayInput): AutoPlayAction | null {
     return { kind: 'arm', matchId: next.id };
   }
 
-  // ④ 全試合が終わった (大会全体の判断なので主レーンだけ)
+  // ⑤ 全試合が終わった (大会全体の判断なので主レーンだけ)
   if (i.primary && i.matches.every(m => m.status === 'done')) {
     return i.loop ? { kind: 'restart' } : { kind: 'finish' };
   }

@@ -67,6 +67,16 @@ export class TournamentMessageDispatch {
       case 'tournament_swap_sides':
         this.tournament(ws, t => t.swapSides(roomId, msg.payload.matchId));
         break;
+      case 'tournament_set_qualifier':
+        this.tournament(ws, t =>
+          t.setQualifier(
+            roomId, msg.payload.group, msg.payload.rank,
+            msg.payload.participantId, msg.payload.cascade ?? false,
+          ));
+        break;
+      case 'tournament_confirm_qualifiers':
+        this.tournament(ws, t => t.confirmQualifiers(roomId, msg.payload.confirmed));
+        break;
       case 'tournament_set_display_view':
         this.tournament(ws, t => t.setDisplayView(roomId, msg.payload.view));
         break;
@@ -75,6 +85,9 @@ export class TournamentMessageDispatch {
         break;
       case 'tournament_set_bracket_view':
         this.tournament(ws, t => t.setBracketView(roomId, msg.payload.view));
+        break;
+      case 'tournament_set_group_view':
+        this.tournament(ws, t => t.setGroupView(roomId, msg.payload.view));
         break;
       case 'tournament_set_auto_play':
         this.tournament(ws, t =>

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { NO_OPERATOR_DECISIONS } from '@u15/ws-types';
 import { catalogDir, ensureCatalogDir, getCatalogEntry, listCatalogEntries } from '../programCatalog.js';
 import { buildZip } from '../test/buildZip.js';
 import {
@@ -238,7 +239,7 @@ describe('TournamentStore', () => {
     expect(again.state.matches).toHaveLength(3);
   });
 
-  it('1ゲーム制のトーナメントは buildMatches を何度呼んでも同じ先攻・後攻になる', () => {
+  it('1ゲーム制の決勝トーナメントは buildMatches を何度呼んでも同じ先攻・後攻になる', () => {
     // Math.random だと呼ぶたびに変わり、stateMatchesDefinition の再構築のたびに
     // 「定義が変わった」と誤判定されて進行状態が消える。sideCoin は定義 (id) と試合 id
     // だけで決まるので、同じ定義なら何度呼んでも同じ結果になるはず
@@ -586,9 +587,131 @@ describe('TournamentStore', () => {
   });
 });
 
-// ── 形式ごとの配信 ───────────────────────────────────────────────────────
+// ── 予選リーグ + 決勝トーナメント ──────────────────────────────────────────
 
-describe('TournamentStore (形式ごとの配信)', () => {
+describe('TournamentStore (予選リーグ + 決勝トーナメント)', () => {
+  const GID = 'group-cup';
+
+  /** 8人2リーグ×上位2。決勝トーナメントは準決勝2試合 + 決勝 */
+  const DEF_GROUP = {
+    name: '予選リーグ大会',
+    format: 'group-then-bracket',
+    match: { doubleMode: true },
+    stage: { groupCount: 2, advancePerGroup: 2 },
+    participants: Array.from({ length: 8 }, (_, i) => ({
+      id: `p${i + 1}`, name: `T${i + 1}`, seed: i + 1, program: { builtin: 'cpu' },
+    })),
+  };
+
+  beforeEach(() => {
+    ensureCatalogDir();
+    ensureTournamentDir();
+    deleteTournament(GID);
+  });
+
+  afterEach(() => {
+    deleteTournament(GID);
+  });
+
+  it('予選と決勝が1本の試合グラフになる', () => {
+    writeTournament(DEF_GROUP, {}, GID);
+    const loaded = loadTournament(GID)!;
+
+    const groupMatches = loaded.state.matches.filter(m => m.group !== undefined);
+    const bracket      = loaded.state.matches.filter(m => m.group === undefined);
+
+    expect(groupMatches).toHaveLength(12);   // 各リーグ4人 = 6試合 × 2
+    expect(bracket.map(m => m.id).sort()).toEqual(['FINAL', 'SF1', 'SF2']);
+  });
+
+  it('準決勝は予選が終わるまで pending', () => {
+    writeTournament(DEF_GROUP, {}, GID);
+    const loaded = loadTournament(GID)!;
+    expect(loaded.state.matches.find(m => m.id === 'SF1')!.status).toBe('pending');
+  });
+
+  it('回戦ごとのマップは決勝トーナメント相対で書き、予選の節には効かない', () => {
+    writeTournament({
+      ...DEF_GROUP,
+      stage: { ...DEF_GROUP.stage, map: { bracketStages: ['sf-map', 'final-map'] } },
+    }, {}, GID);
+    const loaded = loadTournament(GID)!;
+    const payload = buildStatePayload(loaded, 'room', null);
+
+    // 予選3節 + 決勝T2回戦。予選ぶんは常に null になる
+    expect(payload.stageMaps).toEqual([null, null, null, 'sf-map', 'final-map']);
+  });
+
+  it('stage ごとの表示名を配信する (UI が節数を数え直さなくてよい)', () => {
+    writeTournament(DEF_GROUP, {}, GID);
+    const payload = buildStatePayload(loadTournament(GID)!, 'room', null);
+    expect(payload.stageLabels).toEqual([
+      '予選 第1節', '予選 第2節', '予選 第3節', '準決勝', '決勝',
+    ]);
+  });
+
+  it('順次進行では節ラベルにリーグ名が付き、リーグ内の相対節番号になる', () => {
+    writeTournament({
+      ...DEF_GROUP,
+      stage: { ...DEF_GROUP.stage, groupScheduleMode: 'sequential' },
+    }, {}, GID);
+    const payload = buildStatePayload(loadTournament(GID)!, 'room', null);
+    expect(payload.stageLabels).toEqual([
+      'Aリーグ 第1節', 'Aリーグ 第2節', 'Aリーグ 第3節',
+      'Bリーグ 第1節', 'Bリーグ 第2節', 'Bリーグ 第3節',
+      '準決勝', '決勝',
+    ]);
+  });
+
+  it('リーグごとの順位表と決勝進出枠を配信する', () => {
+    writeTournament(DEF_GROUP, {}, GID);
+    const payload = buildStatePayload(loadTournament(GID)!, 'room', null);
+
+    expect(payload.groups!.map(g => g.label)).toEqual(['A', 'B']);
+    expect(payload.groups!.map(g => g.participantIds.length)).toEqual([4, 4]);
+    expect(payload.qualifiers!).toHaveLength(4);
+    expect(payload.qualifiers!.every(q => q.pending)).toBe(true);
+    // 予選を持たない形式の口 (standings) は使わない
+    expect(payload.standings).toBeNull();
+  });
+
+  it('リーグ分けを変えると進行状態を作り直す', () => {
+    writeTournament(DEF_GROUP, {}, GID);
+    const before = loadTournament(GID)!;
+    const target = before.state.matches.find(m => m.group === 0)!;
+    saveState({
+      ...before.state,
+      matches: captureResult(before.state.matches, target.id, {
+        roundResults: [], set: null, decidedBy: 'walkover', winnerSide: 0, capturedAt: 1,
+      }),
+    });
+
+    // p2 を A リーグへ移す
+    writeTournament({
+      ...DEF_GROUP,
+      participants: DEF_GROUP.participants.map(p => (p.id === 'p2' ? { ...p, group: 0 } : p)),
+    }, {}, GID);
+
+    const after = loadTournament(GID)!;
+    expect(after.state.matches.every(m => !m.result)).toBe(true);
+  });
+
+  it('存在しない人を指した手動指定は読み込み時に捨てる', () => {
+    writeTournament(DEF_GROUP, {}, GID);
+    const loaded = loadTournament(GID)!;
+    saveState({
+      ...loaded.state,
+      decisions: { ...NO_OPERATOR_DECISIONS, qualifiers: { '0:1': 'nobody', '0:2': 'p1' } },
+    });
+
+    const after = loadTournament(GID)!;
+    expect(after.state.decisions.qualifiers).toEqual({ '0:2': 'p1' });
+  });
+});
+
+// ── 既存2形式の退行チェック ────────────────────────────────────────────────
+
+describe('TournamentStore (既存形式に影響していないこと)', () => {
   beforeEach(() => {
     ensureCatalogDir();
     ensureTournamentDir();
@@ -596,26 +719,31 @@ describe('TournamentStore (形式ごとの配信)', () => {
   });
   afterEach(() => deleteTournament(ID));
 
-  it('format 未指定はトーナメントになる', () => {
+  it('format 未指定はトーナメントのままで、予選の設定は試合グラフに現れない', () => {
     writeTournament({ ...DEF_4, format: undefined });
     const loaded = loadTournament(ID)!;
 
     expect(loaded.def.stage.format).toBe('single-elimination');
+    expect(loaded.state.matches.every(m => m.group === undefined)).toBe(true);
+    expect(loaded.state.matches.some(m => m.slotA.kind === 'group-rank')).toBe(false);
   });
 
-  it('トーナメントの回戦ごとのマップと回戦名を配信する', () => {
+  it('トーナメントの回戦ごとのマップはゲタ無しで解決される', () => {
     writeTournament({ ...DEF_4, stage: { map: { bracketStages: ['sf', 'final'] } } });
     const payload = buildStatePayload(loadTournament(ID)!, 'room', null);
 
     expect(payload.stageMaps).toEqual(['sf', 'final']);
     expect(payload.stageLabels).toEqual(['準決勝', '決勝']);
+    expect(payload.groups).toBeNull();
+    expect(payload.qualifiers).toBeNull();
   });
 
-  it('リーグは standings を配信する', () => {
+  it('リーグは standings を配信し、groups は使わない', () => {
     writeTournament({ ...DEF_4, format: 'league' });
     const payload = buildStatePayload(loadTournament(ID)!, 'room', null);
 
     expect(payload.standings).not.toBeNull();
+    expect(payload.groups).toBeNull();
     // リーグの stage は回戦ではなく節。勝ち上がりの回戦名を当ててはいけない
     expect(payload.stageLabels).toEqual(['第1節', '第2節', '第3節']);
   });

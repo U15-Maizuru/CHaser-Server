@@ -5,12 +5,13 @@ import type {
   TournamentAutoPlay,
   TournamentBracketView,
   TournamentDisplayView,
+  TournamentGroupView,
   TournamentMatch,
   TournamentStatePayload,
   WsMessage,
 } from '@u15/ws-types';
 import {
-  isByeMatch, hasBracket,
+  displayViewAvailable, isByeMatch, hasBracket,
 } from '@u15/ws-types';
 import type { RoomManager } from '../RoomManager.js';
 import {
@@ -21,6 +22,7 @@ import {
   acknowledgeTie, armMatch, cancelArm, confirmResult, discardResult, pickLaneFor, reopenMatch,
   setMatchMap, setStageMap, setWalkover, swapSides,
 } from './matchCommands.js';
+import { confirmQualifiers, setQualifier } from './qualifierCommands.js';
 import { participantCodeEntries } from './participantCodes.js';
 import { applyServerStatus } from './statusBridge.js';
 import { clearTimer, scheduleNext, type AutoPlayEnv } from './autoPlayRunner.js';
@@ -28,6 +30,7 @@ import { DEFAULT_AUTO_PLAY_DELAYS_MS, type AutoPlayDelaysMs } from './autoPlay.j
 import {
   assignProgram, loadTournament, readAllDefinitions, scanTournaments, type LoadedTournament,
 } from './TournamentStore.js';
+import { groupsOf } from './matchGraph.js';
 import { buildStatePayload } from './payload.js';
 import { mapForStage } from './stageMaps.js';
 
@@ -37,7 +40,7 @@ import { mapForStage } from './stageMaps.js';
 // 一切持たせない。ここが公開 API と 'status' イベントだけを使って外から駆動する。
 //
 // このクラスが持つのは「どの部屋でどの大会を運営中か」と配信だけ。個々の操作は
-// matchCommands / statusBridge / autoPlayRunner にある。
+// matchCommands / qualifierCommands / statusBridge / autoPlayRunner にある。
 //
 // 保存はグローバル (大会単位)、実行はレーン単位。1大会 ⇄ 1つのルームの双方向排他で、
 // レーンはそのルーム1本 (Binding.lanes)。
@@ -290,14 +293,27 @@ export class TournamentOrchestrator {
     swapSides(this.env, this.require(roomId), matchId);
   }
 
+  setQualifier(
+    roomId: string, group: number, rank: number, participantId: string | null, cascade = false,
+  ): void {
+    setQualifier(this.env, this.require(roomId), group, rank, participantId, cascade);
+  }
+
+  confirmQualifiers(roomId: string, confirmed: boolean): void {
+    confirmQualifiers(this.env, this.require(roomId), confirmed);
+  }
+
   /**
    * 観戦画面に出すものを切り替える。
    *
-   * **運営席 (?mode=tournament) の表示とは連動しない。** 観客には参加者一覧を出したまま、
-   * 手元では組み合わせを確認したい、という場面があるため別々に持つ。
+   * **運営席 (?mode=tournament) の表示とは連動しない。** 観客には予選表を出したまま、
+   * 手元では決勝の組み合わせを確認したい、という場面があるため別々に持つ。
    */
   setDisplayView(roomId: string, view: TournamentDisplayView): void {
     const b = this.require(roomId);
+    if (!displayViewAvailable(b.loaded.def.stage.format, view)) {
+      throw new TournamentError('この大会には切り替える表がありません');
+    }
     b.displayView = view;
     // オープニングを出し直したときは静止画から (運営が改めて「流す」を押す)
     if (view === 'opening') b.openingStartedAt = null;
@@ -324,6 +340,22 @@ export class TournamentOrchestrator {
       throw new TournamentError('この大会にはトーナメント表がありません');
     }
     b.bracketView = view;
+    this.publish(roomId);
+  }
+
+  /**
+   * 観戦画面の予選リーグ表で出すリーグを切り替える。運営席の表示とは連動しない。
+   * 予選リーグ (group-then-bracket) だけ。数値は実在するリーグ番号でなければならない。
+   */
+  setGroupView(roomId: string, view: TournamentGroupView): void {
+    const b = this.require(roomId);
+    if (b.loaded.def.stage.format !== 'group-then-bracket') {
+      throw new TournamentError('この大会には予選リーグがありません');
+    }
+    if (typeof view === 'number' && !groupsOf(b.loaded.def)[view]) {
+      throw new TournamentError('そのリーグはありません');
+    }
+    b.groupView = view;
     this.publish(roomId);
   }
 
