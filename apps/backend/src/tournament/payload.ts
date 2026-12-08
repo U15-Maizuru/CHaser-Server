@@ -1,14 +1,18 @@
 // 運営パネルと観戦画面へ配信する大会の状態を組み立てる。
 
 import type {
-  ParticipantProgram, ResolvedParticipant,
-  TournamentAutoPlay, TournamentBracketView, TournamentDisplayView,
+  GroupStanding, ParticipantProgram, QualifierSlot, ResolvedParticipant,
+  TournamentAutoPlay, TournamentBracketView, TournamentDisplayView, TournamentGroupView,
   TournamentLane, TournamentStatePayload,
 } from '@u15/ws-types';
-import { nameDisplayOf, nameLabelOf, orderBySeed } from '@u15/ws-types';
+import {
+  advancePerGroupOf, hasQualifying, isGroupStageDone, nameDisplayOf, nameLabelOf, orderBySeed,
+} from '@u15/ws-types';
 import { getCatalogEntry } from '../programCatalog.js';
+import { computeGroupStandings, computeQualifiers } from './qualifiers.js';
 import { computeStandings } from './standings.js';
 import type { LoadedTournament } from './TournamentStore.js';
+import { groupsOf, leaguePointsOf } from './matchGraph.js';
 import { buildMapGuide, mapForThirdPlace, resolveStageMaps, stageLabelsOf } from './stageMaps.js';
 
 /** 配信する参加者一覧 (選手番号順) */
@@ -44,6 +48,36 @@ export function resolveParticipants(loaded: LoadedTournament): ResolvedParticipa
   });
 }
 
+/** 予選グループごとの順位表。予選を持たない形式では null */
+export function groupStandingsOf(loaded: LoadedTournament): GroupStanding[] | null {
+  if (!hasQualifying(loaded.def.stage.format)) return null;
+  return computeGroupStandings(
+    groupsOf(loaded.def), loaded.state.matches, leaguePointsOf(loaded.def),
+  );
+}
+
+/** 決勝トーナメントの枠と、そこに入る人。予選を持たない形式では null */
+export function qualifiersOf(loaded: LoadedTournament): QualifierSlot[] | null {
+  const groups = groupStandingsOf(loaded);
+  if (!groups) return null;
+  return computeQualifiers(
+    groups, loaded.state.matches, advancePerGroupOf(loaded.def.stage),
+    loaded.state.decisions.qualifiers,
+  );
+}
+
+/**
+ * 決勝進出者が運営に確定されているか。
+ *
+ * **予選が終わっていない間は必ず false に倒す。** 予選の試合を1つ取り消せば確定も
+ * 自動で外れるので、巻き戻しの経路 (reopen / discard / setQualifier / cascade) の
+ * すべてでフラグを消して回る必要がなくなる。
+ */
+export function qualifiersConfirmedOf(loaded: LoadedTournament): boolean {
+  if (!hasQualifying(loaded.def.stage.format)) return false;
+  return loaded.state.decisions.qualifiersConfirmed && isGroupStageDone(loaded.state.matches);
+}
+
 export function buildStatePayload(
   loaded: LoadedTournament, boundRoomId: string, armedMatchId: string | null,
   displayView: TournamentDisplayView = 'auto',
@@ -53,6 +87,7 @@ export function buildStatePayload(
   // 主レーン1本 = bind した部屋そのもの
   lanes: TournamentLane[] = [{ roomId: boundRoomId, primary: true, armedMatchId }],
   bracketView: TournamentBracketView = 'auto',
+  groupView: TournamentGroupView = 'auto',
   openingStartedAt: number | null = null,
 ): TournamentStatePayload {
   const participants = resolveParticipants(loaded);
@@ -67,6 +102,9 @@ export function buildStatePayload(
       ? computeStandings(
           participants.map(p => p.id), loaded.state.matches, loaded.def.stage.league.points)
       : null,
+    groups:       groupStandingsOf(loaded),
+    qualifiers:   qualifiersOf(loaded),
+    qualifiersConfirmed: qualifiersConfirmedOf(loaded),
     stageMaps:    resolveStageMaps(loaded),
     thirdPlaceMapId: mapForThirdPlace(loaded),
     mapGuide:     buildMapGuide(loaded, armedMatchId),
@@ -74,6 +112,7 @@ export function buildStatePayload(
     displayView,
     openingStartedAt,
     bracketView,
+    groupView,
     autoPlay,
     lanes,
     armedMatchId,

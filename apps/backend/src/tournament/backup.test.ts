@@ -89,9 +89,11 @@ describe('mapRefs', () => {
   it('定義と進行状態のマップ ID を、出現するすべての場所から拾って付け替える', () => {
     writeTournament({
       ...defWith('m-all'),
-      format: 'single-elimination',
+      format: 'group-then-bracket',
       stage: {
+        groupCount: 2, advancePerGroup: 1,
         map: { catalogId: 'm-all', bracketStages: ['m-b0', null] },
+        groupMaps: ['m-g0', 'random'],
       },
       participants: Array.from({ length: 4 }, (_, i) => ({
         id: `p${i + 1}`, name: `P${i + 1}`, seed: i + 1, program: { builtin: 'cpu' },
@@ -110,16 +112,16 @@ describe('mapRefs', () => {
     };
 
     expect(collectMapIds(loaded.def, state).sort()).toEqual(
-      ['m-all', 'm-b0', 'm-match', 'm-rematch', 'm-rr', 'm-stage'],
+      ['m-all', 'm-b0', 'm-g0', 'm-match', 'm-rematch', 'm-rr', 'm-stage'],
     );
 
     const def2 = rewriteDefinitionMapIds(loaded.def, id => `new-${id}`);
     const st2  = rewriteStateMapIds(state, id => `new-${id}`);
     const after = collectMapIds(def2, st2);
     expect(after.every(id => id.startsWith('new-'))).toBe(true);
-    expect(after).toHaveLength(6);
-    // null は触らない
-    expect(def2.stage.map.bracketStages).toEqual(['new-m-b0', null]);
+    expect(after).toHaveLength(7);
+    // ID ではない 'random' と null は触らない
+    expect((def2.stage as { groupMaps: unknown[] }).groupMaps).toEqual(['new-m-g0', 'random']);
     expect(st2.decisions.stageMaps['2']).toBeNull();
     fs.rmSync(tournamentRootDir(), { recursive: true, force: true });
   });

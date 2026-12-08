@@ -7,11 +7,24 @@
 
 export type TournamentFormat =
   | 'single-elimination'
-  | 'league';
+  | 'league'
+  | 'group-then-bracket';
+
+/**
+ * 予選 (リーグ) を持ち、決勝進出者の確定を挟む形式か。
+ *
+ * **「予選がある」を意味する判定はすべてこれ。** `format === 'league'` の三項演算子で
+ * 分岐を書くと、新しい形式が黙ってトーナメント側に落ちて事故になる。
+ * 予選リーグ固有のもの (星取表・リーグ数・所属リーグ) は
+ * `format === 'group-then-bracket'` で直に分ける。
+ */
+export function hasQualifying(format: TournamentFormat): boolean {
+  return format === 'group-then-bracket';
+}
 
 /** 勝ち上がりのトーナメント表を持つ形式か */
 export function hasBracket(format: TournamentFormat): boolean {
-  return format === 'single-elimination';
+  return format === 'single-elimination' || hasQualifying(format);
 }
 
 /** 全形式に共通する対戦の条件 */
@@ -88,12 +101,15 @@ export interface MapPlan {
   catalogId:     string | null;
   /**
    * 勝ち上がりの回戦ごとのマップ。null は catalogId に従う。
-   * 3位決定戦は決勝と同じ回戦なので決勝と同じマップになる。index = 回戦 (stage)。
+   * 3位決定戦は決勝と同じ回戦なので決勝と同じマップになる。
+   *
+   * **index は決勝トーナメント相対。** 予選の節ぶんのゲタを当てるのは
+   * TournamentStore.resolveStageMaps の仕事で、作成 UI は決勝T の回戦しか出さない。
    */
   bracketStages: (string | null)[];
 }
 
-/** 総当たりの条件 (league) */
+/** 総当たりの条件。予選リーグと単独リーグで共有する */
 export interface LeagueRules {
   /** 勝ち点 (公式ルールは 勝利3 / 引き分け1 / 敗北0) */
   points:           LeaguePoints;
@@ -125,6 +141,42 @@ export type StageRules =
       format: 'league';
       map:    MapPlan;
       league: LeagueRules;
+    }
+  | {
+      format:          'group-then-bracket';
+      map:             MapPlan;
+      thirdPlaceMatch: boolean;
+      league:          LeagueRules;
+      /** 予選リーグの数 */
+      groupCount:      number;
+      /** 各リーグから決勝トーナメントへ上がる人数 (合計 groupCount × これ) */
+      advancePerGroup: number;
+      /**
+       * 予選を先後入替の2ゲームで行うか。決勝トーナメントは MatchRules.doubleMode に従う。
+       * 予選と決勝で負荷や所要時間の事情が違う (予選は数をこなす・決勝は1本ずつ丁寧に) ため、
+       * 別々に選べるようにしてある。
+       */
+      qualifyingDoubleMode: boolean;
+      /**
+       * 複数の予選リーグをどう進行させるか。
+       *
+       * `parallel` (既定) は今までの挙動 — 全リーグが節ごとに横並びで進む
+       * (全リーグの第1節 → 全リーグの第2節 → …)。`sequential` は1リーグずつ
+       * 最後まで終わらせてから次のリーグへ進む。特定のリーグの参加者だけが
+       * 先に試合をこなせてしまう偏りを避けたいときは既定の `parallel` を使う。
+       */
+      groupScheduleMode: 'parallel' | 'sequential';
+      /**
+       * 予選リーグの各リーグのマップ。index = group。
+       *   - catalogId (string) : そのリーグはこのライブラリマップに固定
+       *   - 'random'           : そのリーグ専用に1回だけランダム生成し、全試合で使い回す
+       *   - null (既定)         : 大会全体の設定に従う (map.catalogId があればそれ、
+       *                          無ければ全リーグ共通のランダムマップを1回だけ生成して使い回す)
+       *
+       * 「リーグ内で異なるマップを使うと合計ポイントの比較が壊れる」という制約のため、
+       * マップは常にリーグ単位でしか決められない (対戦カードごとの指定は無い)。
+       */
+      groupMaps: (string | 'random' | null)[];
     };
 
 /** 3位決定戦を行うか。リーグは勝ち上がりが無いので常に false */
@@ -134,7 +186,13 @@ export function hasThirdPlaceMatch(stage: StageRules): boolean {
 
 /** 総当たりの条件。持たない形式では null */
 export function leagueRulesOf(stage: StageRules): LeagueRules | null {
-  return stage.format === 'league' ? stage.league : null;
+  return stage.format === 'league' || stage.format === 'group-then-bracket' ? stage.league : null;
+}
+
+/** 予選1グループあたりの決勝トーナメント進出人数。予選を持たない形式では 0 */
+export function advancePerGroupOf(stage: StageRules): number {
+  if (stage.format === 'group-then-bracket') return stage.advancePerGroup;
+  return 0;
 }
 
 /**
@@ -179,6 +237,8 @@ export interface ParticipantDef {
   affiliation?: string;
   /** 組み合わせ表の選手番号。小さいほど第1ゲームで先攻になる。省略時は記載順 */
   seed?:   number;
+  /** group-then-bracket のみ: 所属する予選リーグ (0始まり)。省略時は autoGroupAssign で振り分ける */
+  group?:  number;
   /** この参加者の繋ぎ方。省略時は大会の既定 (`match.connection`) */
   connection?: ParticipantConnection;
   /**

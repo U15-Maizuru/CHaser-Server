@@ -21,7 +21,7 @@ import {
 export class DefinitionError extends Error {}
 
 const FORMATS: TournamentFormat[] = [
-  'single-elimination', 'league',
+  'single-elimination', 'league', 'group-then-bracket',
 ];
 
 /**
@@ -66,6 +66,9 @@ function parseConnection(v: unknown, field: string): ParticipantConnection | und
   }
   return v as ParticipantConnection;
 }
+
+const DEFAULT_GROUP_COUNT       = 2;
+const DEFAULT_ADVANCE_PER_GROUP = 2;
 
 function asRecord(v: unknown, where: string): Record<string, unknown> {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) {
@@ -166,6 +169,26 @@ function parseBracketStages(v: unknown): (string | null)[] {
   });
 }
 
+/**
+ * 予選リーグの各リーグのマップ (index = group)。要素は catalogId / 'random' / null のいずれか。
+ * `groupCount` との長さ整合は要求しない — 参照側 (`roundRobinMapPlanFor`) が範囲外を
+ * `?? null` で吸収するので、`bracketStages` と同じ緩さで受け付ける。
+ */
+function parseGroupMaps(v: unknown): (string | 'random' | null)[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) {
+    throw new DefinitionError('stage.groupMaps は配列である必要があります');
+  }
+  return v.map((s, i) => {
+    if (s === null || s === undefined || s === '') return null;
+    if (s === 'random') return 'random';
+    if (typeof s !== 'string') {
+      throw new DefinitionError(`stage.groupMaps[${i}] はマップの ID か "random" か null である必要があります`);
+    }
+    return s;
+  });
+}
+
 function parseLeagueRules(v: unknown): LeagueRules {
   const o = v === undefined || v === null ? {} : asRecord(v, 'stage.league');
   return {
@@ -184,8 +207,14 @@ function parseLeaguePoints(v: unknown): LeaguePoints {
   };
 }
 
-/** 形式ごとに意味を持つ設定だけを読む。他の形式の項目が書いてあっても黙って捨てる */
-function parseStageRules(format: TournamentFormat, v: unknown): StageRules {
+/**
+ * 形式ごとに意味を持つ設定だけを読む。他の形式の項目が書いてあっても黙って捨てる。
+ *
+ * `matchDoubleMode` は予選専用の qualifyingDoubleMode を省略したときの既定値に使う。
+ * 大会全体の doubleMode に揃えることで、この項目が無い (= 旧仕様の) tournament.json は
+ * 予選も決勝も同じゲーム数のまま読める。
+ */
+function parseStageRules(format: TournamentFormat, v: unknown, matchDoubleMode: boolean): StageRules {
   const o   = v === undefined || v === null ? {} : asRecord(v, 'stage');
   const map = parseMapPlan(o['map']);
 
@@ -195,6 +224,18 @@ function parseStageRules(format: TournamentFormat, v: unknown): StageRules {
 
     case 'league':
       return { format, map, league: parseLeagueRules(o['league']) };
+
+    case 'group-then-bracket':
+      return {
+        format, map,
+        thirdPlaceMatch:      asBool(o['thirdPlaceMatch'], false),
+        league:               parseLeagueRules(o['league']),
+        groupCount:           asNumber(o['groupCount'],      DEFAULT_GROUP_COUNT),
+        advancePerGroup:      asNumber(o['advancePerGroup'], DEFAULT_ADVANCE_PER_GROUP),
+        qualifyingDoubleMode: asBool(o['qualifyingDoubleMode'], matchDoubleMode),
+        groupScheduleMode:    o['groupScheduleMode'] === 'sequential' ? 'sequential' : 'parallel',
+        groupMaps:            parseGroupMaps(o['groupMaps']),
+      };
   }
 }
 
@@ -232,6 +273,15 @@ function parseParticipants(v: unknown): ParticipantDef[] {
       }
       seeds.add(o['seed']);
       seed = o['seed'];
+    }
+
+    // 所属する予選リーグ。groupCount との突き合わせは stage を読んだあと (validateGroupStage)
+    let group: number | undefined;
+    if (o['group'] !== undefined && o['group'] !== null) {
+      if (typeof o['group'] !== 'number' || !Number.isInteger(o['group']) || o['group'] < 0) {
+        throw new DefinitionError(`participants[${i}].group は0以上の整数である必要があります`);
+      }
+      group = o['group'];
     }
 
     // 所属は任意。**空文字・空白だけは「未入力」に正規化する** (asString を通さないのは、
@@ -275,8 +325,42 @@ function parseParticipants(v: unknown): ParticipantDef[] {
     if (fullName !== undefined) base.fullName = fullName;
     if (affiliation !== undefined) base.affiliation = affiliation;
     if (seed  !== undefined) base.seed  = seed;
+    if (group !== undefined) base.group = group;
     return base;
   });
+}
+
+/**
+ * 予選リーグの設定を検証する。
+ *
+ * リーグ分けそのもの (group 省略時の自動振り分け) は groupStage.ts の仕事なので、
+ * ここでは「そもそも大会として成立するか」だけを見る。
+ */
+function validateGroupStage(
+  participants: ParticipantDef[],
+  stage: Extract<StageRules, { format: 'group-then-bracket' }>,
+): void {
+  const { groupCount, advancePerGroup } = stage;
+
+  if (!Number.isInteger(groupCount) || groupCount < 2) {
+    throw new DefinitionError(`stage.groupCount は2以上の整数である必要があります (実際の値: ${groupCount})`);
+  }
+  if (!Number.isInteger(advancePerGroup) || advancePerGroup < 1) {
+    throw new DefinitionError(`stage.advancePerGroup は1以上の整数である必要があります (実際の値: ${advancePerGroup})`);
+  }
+  if (participants.length < groupCount * 2) {
+    throw new DefinitionError(
+      `予選${groupCount}リーグには最低${groupCount * 2}人の参加者が必要です (実際の人数: ${participants.length})`,
+    );
+  }
+
+  for (const [i, p] of participants.entries()) {
+    if (p.group !== undefined && p.group >= groupCount) {
+      throw new DefinitionError(
+        `participants[${i}].group は 0〜${groupCount - 1} の範囲で指定してください (実際の値: ${p.group})`,
+      );
+    }
+  }
 }
 
 export interface ParseOptions {
@@ -306,13 +390,27 @@ export function parseTournamentDefinition(raw: unknown, opts: ParseOptions = {})
   const nameDisplay  = readNameDisplay(o);
   const participants = parseParticipants(o['participants']);
   const match        = readMatchRules(o);
-  const stage        = parseStageRules(format as TournamentFormat, o['stage']);
+  const stage        = parseStageRules(format as TournamentFormat, o['stage'], match.doubleMode);
   const ids          = new Set(participants.map(p => p.id));
 
   const def: TournamentDefinition = {
     formatVersion: asNumber(o['formatVersion'], 1),
     id, name, nameDisplay, match, stage, participants,
   };
+
+  // 予選のある形式では、1回戦の決勝進出者は予選の結果で決まるので明示的な組み合わせ指定は
+  // 意味を持たない。黙って無視すると「指定したのに効かない」になるため、はっきり断る
+  if (stage.format === 'group-then-bracket') {
+    validateGroupStage(participants, stage);
+
+    if (o['bracket'] !== undefined && o['bracket'] !== null) {
+      throw new DefinitionError('予選リーグ + 決勝トーナメントでは bracket を指定できません (1回戦は予選の順位で決まります)');
+    }
+    if (o['schedule'] !== undefined && o['schedule'] !== null) {
+      throw new DefinitionError('予選リーグ + 決勝トーナメントでは schedule を指定できません (対戦カードはリーグごとに自動生成されます)');
+    }
+    return def;
+  }
 
   if (o['bracket'] !== undefined && o['bracket'] !== null) {
     const b     = asRecord(o['bracket'], 'bracket');

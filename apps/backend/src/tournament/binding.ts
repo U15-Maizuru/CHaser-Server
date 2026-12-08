@@ -5,8 +5,10 @@ import type {
   TournamentAutoPlay,
   TournamentBracketView,
   TournamentDisplayView,
+  TournamentGroupView,
   TournamentMatch,
 } from '@u15/ws-types';
+import { isGroupStageDone } from '@u15/ws-types';
 import type { RoomManager } from '../RoomManager.js';
 import { downstreamOf, resolveMatches, type ResolveContext } from './progress.js';
 import { saveState, type LoadedTournament } from './TournamentStore.js';
@@ -14,7 +16,7 @@ import { resolveContextOf } from './matchGraph.js';
 
 // 「ある部屋で運営中の大会」1つぶんの状態と、それを書き換える最小の操作。
 //
-// 運営コマンド (matchCommands / autoPlayRunner) はここだけを土台にする。
+// 運営コマンド (matchCommands / qualifierCommands / autoPlayRunner) はここだけを土台にする。
 // 保存 (state.json) と巻き戻しの後始末をこの層に閉じておくと、コマンドを足すたびに
 // 「保存し忘れ」「armed の落とし忘れ」を書いて回らずに済む。
 
@@ -55,6 +57,8 @@ export interface Binding {
   openingStartedAt: number | null;
   /** 観戦画面のトーナメント表の型。displayView とは別軸 */
   bracketView:  TournamentBracketView;
+  /** 観戦画面の予選リーグ表で出すリーグ。displayView とは別軸 */
+  groupView:    TournamentGroupView;
   /** 自動進行。プロセス内の状態なので bind のたびに切れている */
   autoPlay:     TournamentAutoPlay;
   keepalive:    ReturnType<typeof setInterval>;
@@ -72,7 +76,7 @@ export function managerOf(env: CommandEnv, roomId: string) {
   return env.rm.getRoom(roomId)?.manager;
 }
 
-/** 主レーン。大会全体に効く一手 (デモの作り直し) はここで行う */
+/** 主レーン。大会全体に効く一手 (決勝進出者の確定・デモの作り直し) はここで行う */
 export function primaryLane(b: Binding): Lane {
   return b.lanes[0]!;
 }
@@ -110,7 +114,7 @@ export function nameOf(b: Binding, participantId: string): string {
   return b.loaded.def.participants.find(p => p.id === participantId)?.name ?? participantId;
 }
 
-/** 「運営を開始したか」を解くための文脈 */
+/** group-rank と「運営を開始したか」を解くための文脈 */
 export function ctxOf(b: Binding): ResolveContext {
   return resolveContextOf(b.loaded);
 }
@@ -118,16 +122,25 @@ export function ctxOf(b: Binding): ResolveContext {
 /**
  * その大会の文脈で試合グラフを解き直す。
  *
- * **運営中の経路はこれを通すこと。** 文脈を渡し忘れると
- * `started` が落ちて bye が未確定のまま残る (デモが完走しない・不戦勝が立たない)。
+ * **運営中の経路はこれを通すこと。** 文脈を渡し忘れると予選の順位が解けず、
+ * `started` も落ちて bye が未確定のまま残る (デモが完走しない・不戦勝が立たない)。
  */
 export function resolveFor(b: Binding, matches: TournamentMatch[]): TournamentMatch[] {
   return resolveMatches(matches, Date.now(), ctxOf(b));
 }
 
-/** 試合グラフを差し替えて保存する。**試合を書き換える経路はすべてここを通る** */
+/**
+ * 試合グラフを差し替えて保存する。
+ *
+ * 予選が「終わっていない」状態に戻ったら決勝進出者の確定も外す。取り消して入れ直せば
+ * 順位が変わっているかもしれないので、確定はやり直してもらう。
+ * **試合を書き換える経路はすべてここを通る**ので、巻き戻しの種類ごとに書かなくてよい。
+ */
 export function commit(b: Binding, matches: TournamentMatch[]): void {
   const state = { ...b.loaded.state, matches, updatedAt: Date.now() };
+  if (state.decisions.qualifiersConfirmed && !isGroupStageDone(matches)) {
+    state.decisions = { ...state.decisions, qualifiersConfirmed: false };
+  }
   b.loaded = { ...b.loaded, state };
   saveState(b.loaded.state);
 }

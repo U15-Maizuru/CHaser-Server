@@ -1,4 +1,4 @@
-import type { MapPlan, TournamentDefinition, TournamentState } from '@u15/ws-types';
+import type { MapPlan, StageRules, TournamentDefinition, TournamentState } from '@u15/ws-types';
 
 // 大会が握っているマップライブラリの ID を、すべて拾う・付け替える。
 //
@@ -12,11 +12,14 @@ import type { MapPlan, TournamentDefinition, TournamentState } from '@u15/ws-typ
 //
 //   定義 (tournament.json)
 //     stage.map.catalogId / stage.map.bracketStages[]
+//     stage.groupMaps[]      … group-then-bracket。'random' は ID ではない
 //   進行状態 (state.json)
 //     decisions.stageMaps / matchMaps / decidedRoundRobinMaps の値
 //     matches[].rematchMapCatalogId
 
 type Rewrite = (id: string) => string;
+
+const RANDOM = 'random';
 
 function rewriteNullable(v: string | null, fn: Rewrite): string | null {
   return v === null ? null : fn(v);
@@ -36,7 +39,21 @@ function mapValues<T>(rec: Record<string, T>, f: (v: T) => T): Record<string, T>
 
 /** 定義の中のマップ ID を fn で付け替えた複製を返す */
 export function rewriteDefinitionMapIds(def: TournamentDefinition, fn: Rewrite): TournamentDefinition {
-  return { ...def, stage: { ...def.stage, map: rewritePlan(def.stage.map, fn) } };
+  const stage = def.stage;
+  const map   = rewritePlan(stage.map, fn);
+
+  let next: StageRules;
+  switch (stage.format) {
+    case 'group-then-bracket':
+      next = {
+        ...stage, map,
+        groupMaps: stage.groupMaps.map(id => (id === null || id === RANDOM ? id : fn(id))),
+      };
+      break;
+    default:
+      next = { ...stage, map };
+  }
+  return { ...def, stage: next };
 }
 
 /** 進行状態の中のマップ ID を fn で付け替えた複製を返す */

@@ -148,6 +148,7 @@ function sideActionOf(
 const HEADING: Record<OperatorAction['kind'], string> = {
   'confirm':            '結果を確定する',
   'start':              'ゲームを開始する',
+  'confirm-qualifiers': '決勝進出者を確定する',
   'arm':                '次の試合を準備する',
   'assign-programs':    'プログラムを割り当てる',
   'finished':           '大会終了',

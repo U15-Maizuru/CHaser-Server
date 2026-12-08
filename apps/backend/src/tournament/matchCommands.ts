@@ -2,7 +2,8 @@ import type {
   AppConfig, ClientType, MatchRules, ProcessConfig, ResolvedParticipant, TournamentMatch,
 } from '@u15/ws-types';
 import {
-  connectsByApp, connectsByTcp, hasBracket, isConsolationMatch, resetsOnArm,
+  blockedByQualifiers, connectsByApp, connectsByTcp, doubleModeFor, groupLabel, groupStageCount, hasBracket,
+  isConsolationMatch, isKnockoutMatch, isLeaguePointsMatch, resetsOnArm,
 } from '@u15/ws-types';
 import { buildProcessConfig } from '../game/processConfig.js';
 import { getCatalogEntry } from '../programCatalog.js';
@@ -21,7 +22,7 @@ import {
 } from './progress.js';
 import { saveState } from './TournamentStore.js';
 import { stageCountOf } from './matchGraph.js';
-import { resolveParticipants } from './payload.js';
+import { qualifiersConfirmedOf, resolveParticipants } from './payload.js';
 import { mapForMatch, mapForStage, roundRobinMapPlanFor } from './stageMaps.js';
 
 // 1つの試合に対する運営操作。準備 → 確定 → やり直し と、その試合が使うマップ。
@@ -51,6 +52,13 @@ export async function armMatch(
   if (!match.resolvedA || !match.resolvedB) {
     throw new TournamentError('対戦相手がまだ確定していません');
   }
+  // 予選ありの大会では、決勝進出者を運営が確定するまで決勝トーナメントを始めない。
+  // 自動判定は必ず枠を埋めるので、確認を挟まないと同点の枠を誰も見ないまま決勝が始まる
+  const format = b.loaded.def.stage.format;
+  if (blockedByQualifiers(format, match, qualifiersConfirmedOf(b.loaded))) {
+    throw new TournamentError('先に決勝進出者を確定してください');
+  }
+
   const participants = resolveParticipants(b.loaded);
   const a  = requireParticipant(participants, match.resolvedA);
   const bp = requireParticipant(participants, match.resolvedB);
@@ -73,7 +81,7 @@ export async function armMatch(
   manager.setRepeatMode(false);
   // 対戦カードが決まったらアナウンスは役目を終える。文面は次の休憩のために残す
   manager.setAnnouncement({ visible: false });
-  // 名簿 (参加者一覧) も同じ。試合の合間に出すものなので、対戦カードが決まったら
+  // 名簿 (参加者一覧 / 決勝進出者) も同じ。試合の合間に出すものなので、対戦カードが決まったら
   // 'auto' に戻す (戻さないと、次の試合が終わった待機画面でまた名簿が出てしまう)
   // オープニングも同じ (最初の試合を準備した時点で開幕の演出は役目を終える)
   if (resetsOnArm(b.displayView)) b.displayView = 'auto';
@@ -84,12 +92,12 @@ export async function armMatch(
   managerOf(env, b.roomId)?.setMapPreview(null);
 
   await manager.requestReset();
-  manager.setDoubleMode(b.loaded.def.match.doubleMode);
+  manager.setDoubleMode(doubleModeFor(b.loaded.def, match));
 
   // 再試合の指定 → 回戦ごとのマップ → 大会全体の固定マップ の順に効かせる。
   // null (毎回ランダム生成) のときも明示的に切り替える — マップ管理は「ライブラリ由来なら
   // 引き直さず保持する」設計 (MapManager.refreshForNewGame) なので、ここで何もしないと
-  // 前の試合で読み込んだ固定マップが次の回戦までそのまま残ってしまう
+  // 前の試合 (例えば予選) で読み込んだ固定マップが決勝までそのまま残ってしまう
   applyMapTo(env, b, lane, match);
 
   for (const c of configs) {
@@ -135,15 +143,15 @@ export function cancelArm(env: CommandEnv, b: Binding, matchId?: string): void {
 /**
  * そのレーンで準備中の試合のマップを引き直す (指定が無ければランダム生成に戻す)。
  *
- * リーグ戦の試合は `roundRobinMapPlanFor` が優先する — 対戦カードごと
- * ではなくリーグ全体で1つのマップに固定するため、`mapForMatch` (再試合の個別指定を含む)
+ * 総当たり (league / 予選リーグ) の試合は `roundRobinMapPlanFor` が優先する — 対戦カードごと
+ * ではなくリーグ単位で1つのマップに固定するため、`mapForMatch` (再試合の個別指定を含む)
  * は総当たりの試合には効かせない。
  */
 function applyMapTo(env: CommandEnv, b: Binding, lane: Lane, match: TournamentMatch): void {
   const manager = managerOf(env, lane.roomId);
   const rr = roundRobinMapPlanFor(b.loaded, match);
   if (rr) {
-    const catalogId = rr.kind === 'fixed' ? rr.catalogId : resolveRandomRoundRobinMap(b, manager, rr.decisionKey);
+    const catalogId = rr.kind === 'fixed' ? rr.catalogId : resolveRandomRoundRobinMap(b, manager, rr.decisionKey, match);
     if (catalogId) manager?.loadMap(catalogId);
     return;
   }
@@ -155,11 +163,11 @@ function applyMapTo(env: CommandEnv, b: Binding, lane: Lane, match: TournamentMa
 
 /**
  * 総当たり試合用のランダムマップを決める。既に決定済みならその catalogId を返すだけ。
- * 未決定なら生成してライブラリへ保存し、以後リーグの全試合が
+ * 未決定なら生成してライブラリへ保存し、以後同じリーグ (または大会全体) の全試合が
  * 同じ catalogId を使うよう `state.decisions.decidedRoundRobinMaps` に固定する。
  */
 function resolveRandomRoundRobinMap(
-  b: Binding, manager: ServerManager | undefined, decisionKey: string,
+  b: Binding, manager: ServerManager | undefined, decisionKey: string, match: TournamentMatch,
 ): string | null {
   const existing = b.loaded.state.decisions.decidedRoundRobinMaps[decisionKey];
   if (existing) return existing;
@@ -167,7 +175,10 @@ function resolveRandomRoundRobinMap(
 
   manager.generateRandomMap();
   const data = manager.getCurrentMapData();
-  const entry = addMapCatalogEntryFromInline(`${b.loaded.def.name} リーグ (自動生成)`, data);
+  const displayName = decisionKey === '*'
+    ? `${b.loaded.def.name} 予選 (自動生成)`
+    : `${b.loaded.def.name} ${groupLabel(match.group!)}リーグ (自動生成)`;
+  const entry = addMapCatalogEntryFromInline(displayName, data);
 
   decide(b, d => ({
     ...d, decidedRoundRobinMaps: { ...d.decidedRoundRobinMaps, [decisionKey]: entry.id },
@@ -195,7 +206,7 @@ function reapplyArmedMaps(
 /**
  * 先攻・後攻を入れ替える。`ready` の試合だけに効く (armMatch を押す前まで)。
  *
- * slotA/slotB は試合グラフの構造 (winner-of/participant への参照) ごと
+ * slotA/slotB は試合グラフの構造 (winner-of/group-rank/participant への参照) ごと
  * 入れ替える。`updateMatch` は resolveMatches を呼び直さないので、resolvedA/B・byeA/B も
  * 同時に手で入れ替える必要がある — でないと表示と実際の割り当てがズレる。
  */
@@ -242,9 +253,9 @@ export function confirmResult(
   if (!match.result) throw new TournamentError('確定できる結果がありません');
 
   const decided = winnerSide !== undefined ? winnerSide : match.result.winnerSide;
-  // リーグ戦の引き分けは正当な結果で勝ち点1が付くが、
+  // **判定は形式ではなく試合ごと。** 予選リーグの引き分けは正当な結果で勝ち点1が付くが、
   // 勝ち上がりの試合で勝者不在のまま確定すると次の対戦が決まらず詰む
-  if (decided === null && hasBracket(b.loaded.def.stage.format)) {
+  if (decided === null && isKnockoutMatch(b.loaded.def.stage.format, match)) {
     throw new TournamentError('同点です。再試合するか、勝者を指定してください');
   }
 
@@ -271,8 +282,8 @@ export function confirmResult(
  * 「固定かどうか」は回戦ごとのマップも含めた実効値で見る — 大会全体はランダムでも
  * その回戦だけマップを指定していれば、やはり引き直されない。
  *
- * **リーグ戦の試合はマップを個別に選べない。** リーグ内で違う
- * マップを使うと合計ポイントの比較が壊れるため、やり直しても常にリーグに割り当てた
+ * **総当たり (league / 予選リーグ) の試合はマップを個別に選べない。** リーグ内で違う
+ * マップを使うと合計ポイントの比較が壊れるため、やり直しても常にそのリーグに割り当てた
  * マップ (roundRobinMapPlanFor が解決する) をそのまま使う。
  */
 export function discardResult(
@@ -280,9 +291,9 @@ export function discardResult(
 ): void {
   const match = requireMatch(b, matchId);
 
-  if (rematchMapCatalogId !== undefined && b.loaded.def.stage.format === 'league') {
+  if (rematchMapCatalogId !== undefined && isLeaguePointsMatch(b.loaded.def.stage.format, match)) {
     throw new TournamentError(
-      'リーグ戦の試合はマップを個別に変更できません (リーグ内は同じマップで統一します)',
+      '予選リーグ・リーグ戦の試合はマップを個別に変更できません (リーグ内は同じマップで統一します)',
     );
   }
 
@@ -337,6 +348,9 @@ export function setStageMap(
   }
   if (!hasBracket(b.loaded.def.stage.format)) {
     throw new TournamentError('回戦ごとのマップはトーナメント (勝ち上がり) でのみ設定できます');
+  }
+  if (stage < groupStageCount(b.loaded.state.matches)) {
+    throw new TournamentError('予選リーグの節にはマップを個別指定できません (大会の設定が使われます)');
   }
 
   decide(b, d => ({ ...d, stageMaps: { ...d.stageMaps, [String(stage)]: mapCatalogId } }));

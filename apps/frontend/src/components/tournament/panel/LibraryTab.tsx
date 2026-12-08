@@ -25,6 +25,7 @@ import {
 const FORMAT_LABEL: Record<TournamentFormat, string> = {
   'single-elimination': 'トーナメント',
   'league':             'リーグ',
+  'group-then-bracket': '予選リーグ + 決勝トーナメント',
 };
 
 export interface LibraryTabProps {

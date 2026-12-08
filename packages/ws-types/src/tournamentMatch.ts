@@ -7,12 +7,23 @@
 
 import type { RoundResult } from './protocol.js';
 import type { SetResult } from './scoring.js';
+import { groupLabel } from './tournamentPairing.js';
 
 export type MatchSlotRef =
   | { kind: 'participant'; participantId: string }
   | { kind: 'winner-of';   matchId: string }
   | { kind: 'loser-of';    matchId: string }   // 3位決定戦
+  | { kind: 'group-rank';  group: number; rank: number }   // 予選リーグの N 位 (1始まり)
   | { kind: 'bye' };
+
+/**
+ * まだ相手が決まっていない枠の表示名 (「Aリーグ 1位」)。
+ * 決まりようのある枠 (participant / winner-of など) は null を返す。
+ */
+export function slotPlaceholder(ref: MatchSlotRef): string | null {
+  if (ref.kind !== 'group-rank') return null;
+  return `${groupLabel(ref.group)}リーグ ${ref.rank}位`;
+}
 
 export type MatchStatus =
   | 'pending'           // 対戦相手がまだ確定していない
@@ -49,7 +60,7 @@ export interface TournamentMatch {
   /**
    * 試合番号 (1始まり)。**表示順 (`order`) とは別物。**
    *
-   * トーナメントでは「そのカードの**弱いほうの選手**が弱い順」に振る
+   * 決勝トーナメントでは「そのカードの**弱いほうの選手**が弱い順」に振る
    * (8人なら 第1試合=1位-8位、第2試合=2位-7位、…、第4試合=4位-5位)。
    * 実施はこの番号の昇順 = 最も弱い選手を含むカードから。3位決定戦が決勝より先に
    * なるのも、3位決定戦のほうが弱い選手を含むことから自動的に決まる。
@@ -59,9 +70,17 @@ export interface TournamentMatch {
    * 実質2回戦だけ) は前者から番号を振る — そうしないと直前に戦った選手が連戦になる。
    * 番号の付け方は bracket.ts の `matchNumbers` に1箇所だけ置いてある。
    *
-   * 省略時は `order + 1` (リーグなど、トーナメント表を持たない形式)。
+   * 省略時は `order + 1` (予選リーグなど、表を持たない形式)。
    */
   no?:       number;
+  /**
+   * 予選の試合だけが持つ予選グループ番号 (0始まり)。
+   * 決勝トーナメントの試合と、予選を持たない形式の試合は undefined。
+   *
+   * 「その試合がどの順位表に効くか」「group-rank 参照がどの試合に依存するか」
+   * 「同点を引き分けのまま確定してよいか」の3つがこの1つで決まる。
+   */
+  group?:    number;
   slotA:     MatchSlotRef;   // side 0 (第1ゲームの COOL = 先攻)
   slotB:     MatchSlotRef;   // side 1 (第1ゲームの HOT  = 後攻)
   resolvedA: string | null;  // 確定した participantId。bye/未確定なら null
@@ -83,7 +102,7 @@ export interface TournamentMatch {
   /**
    * 同点 (winnerSide が null) の結果を、運営が「この結果で確定」で認めた。
    *
-   * トーナメントの同点はそのまま confirmResult できない (再試合するか勝者を指定する
+   * 決勝トーナメントの同点はそのまま confirmResult できない (再試合するか勝者を指定する
    * 必要がある) が、対戦は終わっているので観客にはスコアと「引き分け」を見せてよい。
    * このフラグが立った時点で armedMatchId はまだ残っているが、対戦表示画面は盤面の
    * 結果画面からトーナメント表へ進めてよい、という合図に使う (DisplayMode.tsx 参照)。
@@ -116,7 +135,7 @@ export function isConsolationMatch(m: TournamentMatch): boolean {
  * 試合一覧 (運営パネル)・結果CSV・次の試合の選定 (`nextReadyMatch`) は
  * すべてこれを通すこと。**別々に並べ替えを書くと必ずズレる。**
  *
- * `no` を持たない試合 (リーグなど、トーナメント表を持たない形式) は
+ * `no` を持たない試合 (予選リーグなど、表を持たない形式) は
  * 「敗者戦が先 → order の昇順」に落とす。
  */
 export function compareByPlayOrder(a: TournamentMatch, b: TournamentMatch): number {

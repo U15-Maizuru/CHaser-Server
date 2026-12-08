@@ -235,3 +235,95 @@ describe('parseTournamentDefinition', () => {
     expect(leagueRulesOf(def.stage)?.points).toEqual({ win: 2, draw: 1, loss: -1 });
   });
 });
+
+describe('予選リーグ + 決勝トーナメント', () => {
+  const GROUP_OK = {
+    name: '予選あり大会',
+    format: 'group-then-bracket',
+    participants: Array.from({ length: 6 }, (_, i) => ({
+      id: `p${i + 1}`, name: `T${i + 1}`, program: null,
+    })),
+  };
+  const parseGroup = (o: Record<string, unknown>) =>
+    parseTournamentDefinition({ ...GROUP_OK, ...o }, { fallbackId: 'cup' });
+
+  it('groupCount / advancePerGroup は既定 2/2', () => {
+    const stage = parseGroup({}).stage;
+    expect(stage).toMatchObject({ groupCount: 2, advancePerGroup: 2 });
+  });
+
+  it('qualifyingDoubleMode を省略すると match.doubleMode に揃う', () => {
+    expect(parseGroup({}).stage).toMatchObject({ qualifyingDoubleMode: true });
+    expect(parseGroup({ match: { doubleMode: false } }).stage)
+      .toMatchObject({ qualifyingDoubleMode: false });
+  });
+
+  it('qualifyingDoubleMode は match.doubleMode と別に指定できる', () => {
+    const def = parseGroup({
+      match: { doubleMode: true }, stage: { qualifyingDoubleMode: false },
+    });
+    expect(def.match.doubleMode).toBe(true);
+    expect(def.stage).toMatchObject({ qualifyingDoubleMode: false });
+  });
+
+  it('groupScheduleMode は省略すると parallel、明示すれば sequential にできる', () => {
+    expect(parseGroup({}).stage).toMatchObject({ groupScheduleMode: 'parallel' });
+    expect(parseGroup({ stage: { groupScheduleMode: 'sequential' } }).stage)
+      .toMatchObject({ groupScheduleMode: 'sequential' });
+    // 未知の値は parallel に倒す
+    expect(parseGroup({ stage: { groupScheduleMode: 'bogus' } }).stage)
+      .toMatchObject({ groupScheduleMode: 'parallel' });
+  });
+
+  it('participants[].group を読む', () => {
+    const def = parseGroup({
+      participants: GROUP_OK.participants.map((p, i) => (i === 0 ? { ...p, group: 1 } : p)),
+    });
+    expect(def.participants[0]!.group).toBe(1);
+    expect(def.participants[1]!.group).toBeUndefined();
+  });
+
+  it('リーグ数が2未満なら弾く', () => {
+    expect(() => parseGroup({ stage: { groupCount: 1 } })).toThrow(/groupCount/);
+  });
+
+  it('進出人数が0以下なら弾く', () => {
+    expect(() => parseGroup({ stage: { advancePerGroup: 0 } })).toThrow(/advancePerGroup/);
+  });
+
+  it('各リーグ2人に満たない人数なら弾く', () => {
+    expect(() => parseGroup({
+      participants: GROUP_OK.participants.slice(0, 3),
+    })).toThrow(/最低4人/);
+  });
+
+  it('範囲外の group を弾く', () => {
+    expect(() => parseGroup({
+      participants: GROUP_OK.participants.map((p, i) => (i === 0 ? { ...p, group: 2 } : p)),
+    })).toThrow(/group は 0〜1/);
+  });
+
+  it('groupMaps は省略すると空配列 (全リーグ共通の設定に従う)', () => {
+    expect(parseGroup({}).stage).toMatchObject({ groupMaps: [] });
+  });
+
+  it('groupMaps はリーグごとの catalogId / "random" / null を読める', () => {
+    const def = parseGroup({ stage: { groupMaps: ['map-a', 'random', null] } });
+    expect(def.stage).toMatchObject({ groupMaps: ['map-a', 'random', null] });
+  });
+
+  it('groupMaps の不正な要素は弾く', () => {
+    expect(() => parseGroup({ stage: { groupMaps: [42] } }))
+      .toThrow(/groupMaps\[0\]/);
+  });
+
+  it('groupMaps が配列でなければ弾く', () => {
+    expect(() => parseGroup({ stage: { groupMaps: 'map-a' } }))
+      .toThrow(/groupMaps は配列/);
+  });
+
+  it('1回戦は予選の結果で決まるので bracket / schedule は指定できない', () => {
+    expect(() => parseGroup({ bracket: { slots: ['p1', 'p2'] } })).toThrow(/bracket/);
+    expect(() => parseGroup({ schedule: { pairs: [['p1', 'p2']] } })).toThrow(/schedule/);
+  });
+});

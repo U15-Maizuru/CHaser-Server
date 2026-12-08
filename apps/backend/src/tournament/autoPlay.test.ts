@@ -53,6 +53,8 @@ function input(over: Partial<AutoPlayInput> = {}): AutoPlayInput {
     matches:             [match()],
     armedMatchId:        null,
     format:              'single-elimination',
+    qualifiersConfirmed: false,
+    groupStageDone:      false,
     status:              status(),
     loop:                false,
     announce:            false,
@@ -157,6 +159,32 @@ describe('nextAutoPlayAction', () => {
       .toEqual({ kind: 'confirm', matchId: 'L-D1M1' });
   });
 
+  it('予選リーグの引き分けもそのまま確定する (同じ大会でも決勝は止まる)', () => {
+    const draw = match({ id: 'G1-D1M1', group: 0, status: 'awaiting_confirm', result: result(null) });
+    expect(nextAutoPlayAction(input({ matches: [draw], format: 'group-then-bracket' })))
+      .toEqual({ kind: 'confirm', matchId: 'G1-D1M1' });
+  });
+
+  it('予選が終わったら決勝進出者を確定する (決勝の試合を準備するより先)', () => {
+    const ms = [
+      match({ id: 'G1-D1M1', group: 0, status: 'done', result: result(0) }),
+      match({ id: 'SF1' }),
+    ];
+    expect(nextAutoPlayAction(input({
+      matches: ms, format: 'group-then-bracket', groupStageDone: true,
+    }))).toEqual({ kind: 'confirm-qualifiers' });
+  });
+
+  it('確定済みなら決勝トーナメントの試合を準備する', () => {
+    const ms = [
+      match({ id: 'G1-D1M1', group: 0, status: 'done', result: result(0) }),
+      match({ id: 'SF1' }),
+    ];
+    expect(nextAutoPlayAction(input({
+      matches: ms, format: 'group-then-bracket', groupStageDone: true, qualifiersConfirmed: true,
+    }))).toEqual({ kind: 'arm', matchId: 'SF1' });
+  });
+
   it('全試合が終わったら、繰り返さないなら終了・繰り返すなら最初から', () => {
     const ms = [match({ status: 'done', result: result(0) })];
     expect(nextAutoPlayAction(input({ matches: ms }))).toEqual({ kind: 'finish' });
@@ -210,7 +238,7 @@ describe('delayFor', () => {
 
   it('画面が切り替わる操作には視認のための間がある', () => {
     const kinds = [
-      'arm', 'announce', 'start', 'next-round', 'confirm', 'restart',
+      'arm', 'announce', 'start', 'next-round', 'confirm', 'confirm-qualifiers', 'restart',
     ] as const;
     for (const kind of kinds) {
       expect(delayFor(kind, DEFAULT_AUTO_PLAY_DELAYS_MS)).toBeGreaterThanOrEqual(3_000);

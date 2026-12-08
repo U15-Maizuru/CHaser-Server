@@ -1,13 +1,15 @@
 import type { TournamentState } from '@u15/ws-types';
-import { NO_OPERATOR_DECISIONS } from '@u15/ws-types';
+import { NO_OPERATOR_DECISIONS, isGroupStageDone } from '@u15/ws-types';
 import { managerOf, resolveFor, type Binding, type CommandEnv, type Lane } from './binding.js';
 import {
   delayFor, nextAutoPlayAction, type AutoPlayAction, type AutoPlayDelaysMs,
 } from './autoPlay.js';
 import { armMatch, confirmResult } from './matchCommands.js';
+import { confirmQualifiers } from './qualifierCommands.js';
 import { shuffledSeedOrder, withSeedOrder } from './seedShuffle.js';
 import { saveState } from './TournamentStore.js';
 import { buildMatches } from './matchGraph.js';
+import { qualifiersConfirmedOf } from './payload.js';
 import { mapForStage } from './stageMaps.js';
 
 // 自動進行 (オートプレイ / デモモード) の予約と実行。
@@ -71,6 +73,8 @@ function plan(b: Binding, lane: Lane): AutoPlayAction | null {
       .filter((id): id is string => id !== null),
     primary:             lane.primary,
     format:              b.loaded.def.stage.format,
+    qualifiersConfirmed: qualifiersConfirmedOf(b.loaded),
+    groupStageDone:      isGroupStageDone(b.loaded.state.matches),
     status:              lane.lastStatus,
     loop:                b.autoPlay.loop,
     announce:            b.autoPlay.announce,
@@ -107,6 +111,7 @@ async function run(
       case 'confirm-by-lot':
         confirmResult(env, b, action.matchId, env.random() < 0.5 ? 0 : 1, '同点のため抽選で決定');
         break;
+      case 'confirm-qualifiers': confirmQualifiers(env, b, true); break;
       case 'restart':            await restart(env, b); break;
       case 'finish':             env.stop(b, '全ての試合が終了しました'); return;
       case 'pause':              env.stop(b, action.reason); return;
@@ -124,7 +129,7 @@ async function run(
  *
  * `resetTournamentState` を使わないのは、あちらが state.json を読み直すため
  * (運営中はこちらがメモリに握っているので食い違う)。回戦ごとのマップの差し替えは
- * 進行ではなく運営の設定なので残し、それ以外 (決定済みのリーグのランダムマップ) は捨てる。
+ * 進行ではなく運営の設定なので残し、結果に紐づくもの (決勝進出者の指名・確定) は捨てる。
  */
 async function restart(env: AutoPlayEnv, b: Binding): Promise<void> {
   // 組み合わせが手動でなければ、選手番号を振り直して組み合わせを変える。手動なら並びを保つ。

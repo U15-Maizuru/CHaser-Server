@@ -1,13 +1,14 @@
 // 大会運営の共有型: サーバーが運営パネルと観戦画面へ配信する状態と、その表示の指定。
 
-import type {
-  MatchRules, ParticipantConnection, StageRules, TournamentFormat,
+import {
+  hasQualifying,
+  type MatchRules, type ParticipantConnection, type StageRules, type TournamentFormat,
 } from './tournamentDefinition.js';
 import type { TournamentMatch } from './tournamentMatch.js';
 
 // --- マップの案内 (運営が観戦画面に映す) ---
 
-/** 大会で使う固定マップ1つと、その使い道 (「準決勝・決勝」「リーグ戦」など) */
+/** 大会で使う固定マップ1つと、その使い道 (「準決勝・決勝」「予選 Aリーグ」など) */
 export interface TournamentMapUse {
   catalogId: string;
   uses:      string[];
@@ -86,11 +87,14 @@ export interface StandingRow {
  * **運営席の画面 (?mode=tournament) の表示とは連動しない** —
  * 観客には見せずに手元だけで先の表を確認したい場面があるため。
  *
- * `'participants'` (参加者一覧) は、大会の流れの中では自動で出ず、運営が任意のタイミングで
+ * `'groups'` / `'bracket'` は予選のある形式だけ (予選表 / 決勝表を選ぶ)。
+ * 名簿の2つ (`isListDisplayView`) は、大会の流れの中では自動で出ず、運営が任意のタイミングで
  * 出す。試合の間 (待機中) にだけ出て、次の試合を準備すると自動で `'auto'` に戻る
  * (アナウンスと同じ扱い)。
+ * - `'participants'` (参加者一覧): **全形式**で選べる
+ * - `'qualifiers'` (決勝進出者だけの一覧): 予選のある形式だけ
  *
- * `'opening'` (オープニング) も名簿と同じく試合の合間にだけ出て、
+ * `'opening'` (オープニング) は**全形式**で選べる。名簿と同じく試合の合間にだけ出て、
  * 「この試合を準備」で `'auto'` に戻る (`resetsOnArm`)。名簿と違うのは、
  * **まだ1試合もしていない大会を運営し始めたときだけ自動で出る**こと
  * (バックエンドの bind が初期値にする)。いきなり対戦表を出さず、開幕の演出から入るため。
@@ -98,7 +102,7 @@ export interface StandingRow {
  * (`TournamentStatePayload.openingStartedAt`)。開会式の進行に合わせて運営が合図するため。
  */
 export type TournamentDisplayView =
-  'auto' | 'participants' | 'opening';
+  'auto' | 'groups' | 'bracket' | 'participants' | 'qualifiers' | 'opening';
 
 /**
  * 観戦画面のトーナメント表の型 (勝ち上がりの表を持つ形式のみ)。
@@ -110,17 +114,49 @@ export type TournamentDisplayView =
  * - `'quarter'`: 準々決勝から決勝まで (それより前の回戦は出さない)。
  *   回戦数が足りない (3回戦以下) ときは全体と同じになる
  *
- * **何を出すか (表・名簿・オープニング) を決める `TournamentDisplayView` とは別軸**。
+ * **どの表 (予選表・決勝表・名簿) を出すかを決める `TournamentDisplayView` とは別軸**。
  * 運営席の画面の表示とは連動しない。回戦数が足りず型が成り立たないときは全体を出す。
  */
 export type TournamentBracketView = 'auto' | 'whole' | 'left' | 'right' | 'quarter';
 
 /**
+ * 観戦画面の予選リーグ表で、どのリーグを出すか (予選リーグが2つ以上あるときのみ)。
+ *
+ * - `'auto'`: 進行に合わせる。たった今終わった試合のリーグがあればそのリーグだけ、
+ *   無ければ全リーグを並べる
+ * - `'all'`: 常に全リーグを並べる
+ * - 数値: そのリーグ (`GroupStanding.group`) だけ。星取表と順位表 (スコア) を大きく出す
+ *
+ * **どの表を出すかの `TournamentDisplayView` とは別軸**。運営席の画面の表示とは連動しない。
+ */
+export type TournamentGroupView = 'auto' | 'all' | number;
+
+/** 表 (予選表 / 決勝表) を運営が固定している指定か。進行に合わせた表示ではない */
+export function isTableDisplayView(view: TournamentDisplayView): boolean {
+  return view === 'groups' || view === 'bracket';
+}
+
+/**
+ * その形式で選べる `TournamentDisplayView` か。**選べる指定の唯一の定義** —
+ * バックエンドの拒否と、運営パネルの選択肢の出し分けが同じ規則で動く。
+ * 参加者一覧はどの形式でも出せる。予選表・決勝表・決勝進出者は予選のある形式だけ。
+ */
+export function displayViewAvailable(format: TournamentFormat, view: TournamentDisplayView): boolean {
+  return view === 'auto' || view === 'participants' || view === 'opening' || hasQualifying(format);
+}
+
+/** 名簿 (参加者一覧 / 決勝進出者) を出す指定か。試合の合間だけ出て、試合の準備で解ける */
+export function isListDisplayView(view: TournamentDisplayView): boolean {
+  return view === 'participants' || view === 'qualifiers';
+}
+
+/**
  * 「この試合を準備」で `'auto'` に戻す指定か (名簿とオープニング)。
- * どちらも試合の合間に運営が出すもので、残すと次の試合の待機画面でまた出てしまう
+ * どちらも試合の合間に運営が出すもので、残すと次の試合の待機画面でまた出てしまう。
+ * 表の固定 (`isTableDisplayView`) は運営が意図して固定するものなので戻さない
  */
 export function resetsOnArm(view: TournamentDisplayView): boolean {
-  return view !== 'auto';
+  return isListDisplayView(view) || view === 'opening';
 }
 
 /**
@@ -129,7 +165,7 @@ export function resetsOnArm(view: TournamentDisplayView): boolean {
  * - `'pause'`  : 自動進行を止めて運営に返す (再試合か審判裁定かは運営が決める)
  * - `'random'` : 抽選で勝者を決めて、そのまま進める (無人運営向け)
  *
- * リーグの引き分けは正当な結果なので、どちらでも影響しない。
+ * 予選リーグの引き分けは正当な結果なので、どちらでも影響しない。
  */
 export type AutoPlayTieBreak = 'pause' | 'random';
 
@@ -164,6 +200,46 @@ export interface TournamentAutoPlay {
   stoppedReason: string | null;
 }
 
+/** 予選グループ1つぶんの順位表 */
+export interface GroupStanding {
+  group:          number;
+  /** 'A' / 'B' … */
+  label:          string;
+  /**
+   * このリーグの参加者 (エントリー順 = 選手番号順)。
+   * 星取表の行・列はこの並びで固定する — 順位順に並べ替えると試合のたびに行が動く。
+   */
+  participantIds: string[];
+  /** 順位順 */
+  standings:      StandingRow[];
+}
+
+/**
+ * 決勝トーナメントの1枠。「Aリーグ1位」に誰が入るか。
+ *
+ * 自動判定 (auto) は順位表の位置から必ず決定的に埋まるので、決勝が詰まることはない。
+ * 同点で怪しいところには tied / ambiguous の印を立て、運営が manual で差し替えられる。
+ */
+export interface QualifierSlot {
+  group:  number;
+  /** 1始まり。順位表の「位置」であって StandingRow.rank (同着で飛ぶ) とは別物 */
+  rank:   number;
+  /** 順位表から機械的に決めた人。予選が終わっていなければ null */
+  autoParticipantId:   string | null;
+  /** 運営が差し替えた人。差し替えていなければ null */
+  manualParticipantId: string | null;
+  /** 実際にこの枠へ入る人 (manual ?? auto) */
+  participantId:       string | null;
+  /** 順位表でこの順位が同着 */
+  tied:      boolean;
+  /** 同着が「上がる / 上がらない」の境目をまたいでいる = 運営が決めるべき */
+  ambiguous: boolean;
+  /** 予選がまだ終わっていない */
+  pending:   boolean;
+  /** 参加者が足りずこの枠が不戦になる */
+  bye:       boolean;
+}
+
 export interface TournamentSummary {
   id:           string;
   name:         string;
@@ -196,8 +272,22 @@ export interface TournamentStatePayload {
   stage:        StageRules;
   participants: ResolvedParticipant[];
   matches:      TournamentMatch[];
-  /** league のときのみ */
+  /** league のときのみ。予選リーグの順位は groups[].standings 側に入る */
   standings:    StandingRow[] | null;
+  /**
+   * 予選のある形式のときのみ: 予選グループごとの順位表。
+   */
+  groups:       GroupStanding[] | null;
+  /** 予選のある形式のときのみ: 決勝トーナメントの枠と、そこに入る人 */
+  qualifiers:   QualifierSlot[] | null;
+  /**
+   * 決勝進出者を運営が確定したか (予選のある形式のみ)。
+   *
+   * 予選が終わっても自動では決勝へ進まず、ここが true になるまで観戦画面は
+   * 予選の最終結果を出し続ける。**予選が終わっていない間は必ず false** なので、
+   * 予選の試合を取り消せば確定も自動で外れる。
+   */
+  qualifiersConfirmed: boolean;
   /** 観戦画面に出すもの (運営が指定。既定は進行に追従する 'auto') */
   displayView:  TournamentDisplayView;
   /**
@@ -207,11 +297,15 @@ export interface TournamentStatePayload {
   openingStartedAt: number | null;
   /** 観戦画面のトーナメント表の型 (運営が指定。既定は進行に追従する 'auto') */
   bracketView:  TournamentBracketView;
+  /** 観戦画面の予選リーグ表で出すリーグ (運営が指定。既定は進行に追従する 'auto') */
+  groupView:    TournamentGroupView;
   /** 自動進行 (オートプレイ / デモモード) の状態 */
   autoPlay:     TournamentAutoPlay;
   /**
    * 回戦ごとの実効マップ。定義の MapPlan.bracketStages に運営中の差し替えを重ねた結果で、
-   * null は「MapPlan.catalogId に従う」。UI 側で解決順を再現しなくてよい。index = stage。
+   * null は「MapPlan.catalogId に従う」。UI 側で解決順を再現しなくてよい。
+   *
+   * **index は予選と決勝を通した stage 番号。** MapPlan.bracketStages が決勝T相対なのと違う。
    */
   stageMaps:    (string | null)[];
   /**
@@ -223,12 +317,12 @@ export interface TournamentStatePayload {
   thirdPlaceMapId: string | null;
   /**
    * 運営が観戦画面へ映せるマップの案内 (`TournamentMapGuide`)。大会のマップは試合ごとに
-   * 決まり方が違う (回戦ごと・3位決定戦だけ別・再試合で差し替え・毎回ランダム)
+   * 決まり方が違う (回戦ごと・リーグごと・3位決定戦だけ別・再試合で差し替え・毎回ランダム)
    * ので、**解決は backend が1か所で行って結果だけを配る** — UI で解決順を再現しない。
    */
   mapGuide:     TournamentMapGuide;
   /**
-   * stage ごとの表示名 (index = stage)。「第1節」「準決勝」など。
+   * stage ごとの表示名 (index = stage)。「予選 第1節」「準決勝」など。
    * 節数の算出を frontend に二重定義しないよう、backend が試合グラフから組み立てて配る。
    */
   stageLabels:  string[];

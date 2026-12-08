@@ -276,9 +276,9 @@ describe('ServerManager', () => {
       regenerateSpy.mockRestore();
     });
 
-    // 大会運営が「準決勝は固定マップ、決勝はランダム生成」のように回戦ごとに使い分けたとき、
+    // 大会運営が「予選は固定マップ、決勝はランダム生成」のように回戦ごとに使い分けたとき、
     // 決勝の準備 (armMatch) は mapForMatch が null (ランダム) を返す。このとき何もしないと
-    // MapManager が「ライブラリ由来は引き直さない」設計のせいで準決勝のマップが決勝に残ってしまう。
+    // MapManager が「ライブラリ由来は引き直さない」設計のせいで予選のマップが決勝に残ってしまう。
     it('generateRandomMap はライブラリ・エディタ由来のマップからランダム生成へ明示的に戻す', () => {
       sm = makeServerManager([39446, 39447], 0);
       sm.loadMapData({
