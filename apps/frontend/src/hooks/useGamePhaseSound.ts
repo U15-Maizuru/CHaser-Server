@@ -13,6 +13,8 @@ export interface GamePhaseSoundInput {
   turnInfo:     TurnStartPayload    | null;
   /** 開始カウントダウンの残り秒。出していない間は null */
   countdown:    number | null;
+  /** 表彰画面を出しているか */
+  awarding:     boolean;
   muted:        boolean;
   /** 効果音ごとの実際の音量 (0-1)。省略は 1 */
   volumeFor?:   (key: SoundKey) => number;
@@ -30,7 +32,7 @@ export interface GamePhaseSoundInput {
  * 合図である turnInfo (turn_start メッセージ) の受信をもって再生する。
  */
 export function useGamePhaseSound({
-  httpBase, snapshot, serverStatus, gameEnd, turnInfo, countdown, muted, enabled, volumeFor,
+  httpBase, snapshot, serverStatus, gameEnd, turnInfo, countdown, awarding, muted, enabled, volumeFor,
 }: GamePhaseSoundInput): void {
   const { play } = useSound(httpBase, enabled, volumeFor);
   const silent = muted || !enabled;
@@ -85,4 +87,11 @@ export function useGamePhaseSound({
       if (!silentRef.current) play('game-start');
     }
   }, [turnInfo, play]);
+
+  // 表彰画面に入った瞬間
+  const prevAwarding = useRef(awarding);
+  useEffect(() => {
+    if (!prevAwarding.current && awarding && !silentRef.current) play('award-fanfare');
+    prevAwarding.current = awarding;
+  }, [awarding, play]);
 }

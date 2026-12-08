@@ -21,12 +21,12 @@ export const SCENE_FADE_MS = 800;
 /** SE の場面キー。値がそのまま音源のファイル名 (拡張子なし)。
  * フロントの同梱アセット名・server/sounds の差し替えファイル名・アップロード先の判定で共通して使う。
  *
- * **並びは、試合の中で鳴る順 (準備完了 → カウントダウン → 開始 → アイテム → 決着)。**
+ * **並びは、試合の中で鳴る順 (準備完了 → カウントダウン → 開始 → アイテム → 決着 → 表彰)。**
  * 設定画面の SE タブはこの順にそのまま並べるので、場面を足すときは鳴る位置に差し込むこと
  * (末尾に足すと、画面の並びだけ試合の流れとずれる)。 */
 export const SOUND_KEYS = [
   'players-ready', 'countdown', 'game-start', 'item-cool', 'item-hot',
-  'end-score', 'end-decisive', 'end-blunder',
+  'end-score', 'end-decisive', 'end-blunder', 'award-fanfare',
 ] as const;
 
 export type SoundKey = typeof SOUND_KEYS[number];

@@ -1,10 +1,14 @@
+import { useMemo } from 'react';
 import type {
-  ClientStatusPayload, InlineMapData, RoundResult, ServerStatusPayload,
+  ClientStatusPayload, InlineMapData, RoundResult, ServerStatusPayload, TournamentStatePayload,
 } from '@u15/ws-types';
 import { idxForSide, roundPointsFor, roundWonBy, Winner } from '@u15/ws-types';
 import { FitArea } from './FitArea';
 import { slotStateLabel } from '../lib/slotStateLabel';
 import { MapPreview } from './MapPreview';
+import { BracketView } from './tournament/board/BracketView';
+import { LeagueTable } from './tournament/board/LeagueTable';
+import { armedMatchNames } from '../lib/tournamentResult';
 import {
   BG_ROOT,
   TURN_BASE, TURN_LIGHT, TURN_PALE,
@@ -44,10 +48,12 @@ function recapScore(rr: RoundResult, side: 0 | 1): string {
 }
 
 export function SetupWaiting({
-  serverStatus, displayTitle, currentMap, theme,
+  serverStatus, displayTitle, tournament, currentMap, theme,
 }: {
   serverStatus: ServerStatusPayload | null;
   displayTitle: string;
+  /** 大会運営中なら、待機中にトーナメント表 / リーグ表を見せる */
+  tournament?: TournamentStatePayload | null;
   /** これから戦うマップ。取得前は null */
   currentMap?: InlineMapData | null;
   theme: string;
@@ -61,7 +67,19 @@ export function SetupWaiting({
   // roundResults は ServerStatusPayload に残るので、ここから第1ゲームの結果を再構成できる。
   const intermission = doubleMode && roundResults.length === 1 ? roundResults[0] : null;
 
-  const recapDisplayNames = intermission ? intermission.playerNames : null;
+  // 大会運営中は TCP 自己申告名でなく大会登録名を優先する (MainWindow と同じ規則)。
+  // これから待つゲーム (currentRound) と、リキャップが指す第1ゲーム (常に round 0) とで
+  // COOL/HOT の中身が違う (swapSlotConfigs) ため、round ごとに引き直す
+  const tournamentNames = useMemo(
+    () => armedMatchNames(tournament, currentRound),
+    [tournament, currentRound],
+  );
+  const recapRound = intermission?.round ?? 0;
+  const recapNames = useMemo(
+    () => intermission ? armedMatchNames(tournament, recapRound) : null,
+    [tournament, intermission, recapRound],
+  );
+  const recapDisplayNames = intermission ? (recapNames ?? intermission.playerNames) : null;
 
   // 第1ゲームの勝者 (引き分けなら null)。点数の並びだけでは見比べないと勝敗が分からないので、
   // 勝った側を色で浮かせ、負けた側を沈める (winLoseTextStyle)
@@ -95,12 +113,15 @@ export function SetupWaiting({
     return null;
   };
 
+  // 対戦カードの並びと勝ち上がり表は、画面の残りを分け合って**どちらも**空きいっぱいに拡大する。
+  // 片方を自然な大きさのまま置くと、第1ゲームの結果が出ている間だけ勝ち上がり表が潰れてしまう。
+  //
   // リキャップ (終わったゲーム) と対戦カード (これから始まるゲーム) は文で説明せず、
   // 大小・色の沈み/浮き・枠の有無で読み分けさせる。リキャップは「済んだ記録」なので
   // 小さく沈んだ色調の付箋のように、対戦カードは「これからの主役」なので一段大きく
   // 金枠 (= このアプリ全体で「次に行う」を表す色) で囲む
-  const leftName  = clients ? (clients[leftIdx].name  || '---') : '---';
-  const rightName = clients ? (clients[rightIdx].name || '---') : '---';
+  const leftName  = clients ? tournamentNames?.[leftIdx]  ?? (clients[leftIdx].name  || '---') : '---';
+  const rightName = clients ? tournamentNames?.[rightIdx] ?? (clients[rightIdx].name || '---') : '---';
   const leftNote  = clients ? noteFor(clients[leftIdx])  : null;
   const rightNote = clients ? noteFor(clients[rightIdx]) : null;
   // 案内を出す間はカードを広げる (IP や頼む文が窮屈にならないように)。左右の幅は揃えたままにする —
@@ -135,7 +156,7 @@ export function SetupWaiting({
   const meeting = (
     <div style={{ ...sw.meeting, ...(intermission ? sw.meetingGapWide : null) }}>
       {/* 第1ゲームの結果 (2ゲーム制のインターミッション中のみ)。小さな付箋として上に置く —
-          ここでは主役ではない */}
+          TournamentStandby の「たった今終わった試合」カードとは違い、ここでは主役ではない */}
       {intermission && (
         <div style={sw.recap}>
           <div style={sw.recapHead}>
@@ -196,10 +217,40 @@ export function SetupWaiting({
         </div>
       </div>
 
-      <FitArea maxScale={1.4} style={sw.meetingArea}>
+      {/* リキャップが出ている間は勝ち上がり表を出さない (下の分岐) ので、その分の高さを
+          そのままリキャップ側に渡せる。第1ゲームの結果は観客に見せたい情報の主役で、
+          縮んだ勝ち上がり表と場所を取り合わせる理由が無い */}
+      <FitArea
+        maxScale={1.4}
+        style={!tournament || intermission ? sw.meetingAreaAlone : sw.meetingArea}
+      >
         {meeting}
       </FitArea>
 
+      {/* 大会運営中は勝ち上がりを観客に見せる (待機中の間だけ)。
+          第1ゲームの結果を見せている間は出さない (上の理由) */}
+      {tournament && !intermission && (
+        <div style={sw.bracket}>
+          {tournament.stage.format === 'league' ? (
+            <LeagueTable
+              matches={tournament.matches}
+              participants={tournament.participants}
+              standings={tournament.standings ?? []}
+              upcomingMatchId={tournament.armedMatchId}
+              fit
+            />
+          ) : (
+            <BracketView
+              matches={tournament.matches}
+              participants={tournament.participants}
+              upcomingId={tournament.armedMatchId}
+              focusId={tournament.armedMatchId}
+              view={tournament.bracketView}
+              fit
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -255,15 +306,21 @@ const sw: Record<string, React.CSSProperties> = {
     background: BG_ROOT, fontFamily: FONT_UI, gap: 16, padding: '20px 16px',
     boxSizing: 'border-box', overflow: 'hidden',
   },
-  // 対戦カード + マップ
+  // 対戦カード + マップ。大会運営中は画面を勝ち上がり表と分け合う
   meeting: {
     display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 20,
   },
   // リキャップ (済んだゲーム) と対戦カード (次のゲーム) の間の余白を広く取る。
   // 隙間の大きさそのものを「別の場面」の合図にする — 文で「次は」と言わずに済む
   meetingGapWide: { gap: 40 },
-  // タイトルの残りの高さを丸ごと渡す
-  meetingArea: { flex: 1 },
+  meetingArea:      { flex: '0 0 45%' },
+  // 勝ち上がり表と場所を分け合わない場合 (大会に紐付かない / リキャップ表示中)。
+  // 残りの高さを丸ごと渡す
+  meetingAreaAlone: { flex: 1 },
+  // 待機中に見せる勝ち上がり表。残りの高さを渡し、その中で図を最大化させる
+  bracket: {
+    flex: 1, minHeight: 0, width: '100%',
+  },
   titleWrap: { textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 8, flexShrink: 0 },
   title: { fontSize: 38, fontWeight: 800, letterSpacing: '0.05em', color: TEXT_PRIMARY },
   sub:   { fontSize: 16, color: TEXT_SECONDARY },
@@ -277,9 +334,12 @@ const sw: Record<string, React.CSSProperties> = {
 
   // これから戦うカードを収める枠。**インターミッション中だけ**使う。
   //
+  // 金 (GOLD_BASE) は「準備完了だが運営の対応待ち」(結果確認・同点裁定) を表す色として
+  // このアプリ全体で使っており、ここに使うと観客に「運営の対応待ち」の誤信号になりかねない。
   // カードの中身の COOL/HOT バッジがすでに「準備完了」を緑 (WIN) で示しているので、枠の色は
-  // 状態を表す必要が無い。中立の紫 (TURN) を使い、上の緑カード (済んだ記録) と対になる
-  // 「もう1枚のカード」として並べる
+  // 状態を表す必要が無い。代わりに、この画面の「対戦カード」自体が使う中立の紫
+  // (MATCH_STATUS_COLOR の ready = TURN_BASE、「対戦カード決定」= 対戦の準備が整った状態) を
+  // 枠にも使い、上の緑カード (済んだ記録) と対になる「もう1枚のカード」として並べる
   teamsFrame: {
     padding: '24px 32px', borderRadius: RADIUS_LG,
     border: `2px solid ${TURN_LIGHT}`, background: TURN_PALE, boxShadow: SHADOW_MD,
@@ -291,8 +351,9 @@ const sw: Record<string, React.CSSProperties> = {
     marginBottom: 14,
   },
 
-  // 第1ゲームの結果 (2ゲーム制のインターミッション)。決着済みの色 (緑) の骨格にする —
-  // 振り返りとして観客がきちんと読める大きさ・濃さのまま出す。
+  // 第1ゲームの結果 (2ゲーム制のインターミッション)。TournamentStandby の
+  // 「たった今終わった試合」カード (matchResultCard) と同じ緑の骨格 (決着済みの色) に
+  // 揃える — 振り返りとして観客がきちんと読める大きさ・濃さのまま出す。
   // 下の対戦カード (金枠) との違いは大きさではなく枠の色と並び順で付ける
   recap: {
     display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12,

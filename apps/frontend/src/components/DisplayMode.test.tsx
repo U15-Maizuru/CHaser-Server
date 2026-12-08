@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { DEFAULT_DISPLAY_PREFS, NO_ANNOUNCEMENT, Reason, Winner } from '@u15/ws-types';
-import type { RoundResult, ServerStatusPayload } from '@u15/ws-types';
-import { baseDisplayScene, displayScene } from './DisplayMode';
+import type { RoundResult, ServerStatusPayload, TournamentMatch, TournamentStatePayload } from '@u15/ws-types';
+import { stageRulesFor } from '../test/tournamentFixture';
+import { baseDisplayScene, bgmOf, displayScene } from './DisplayMode';
 import { SetupWaiting } from './SetupWaiting';
 
 // 第1ゲームの結果 (2ゲーム制のインターミッション)。点数の並びだけでは観客が2つの数字を
@@ -122,29 +123,136 @@ describe('SetupWaiting の揃うまでの案内', () => {
   });
 });
 
-// 運営の割り込み (アナウンス / 手動マッププレビュー) は待機中だけを置き換える
-describe('displayScene', () => {
-  it('対戦の段階どおりに待機・対戦・結果を出す', () => {
-    expect(baseDisplayScene('setup')).toBe('waiting');
-    expect(baseDisplayScene('playing')).toBe('playing');
-    expect(baseDisplayScene('finished')).toBe('result');
+function match(id: string, extra: Partial<TournamentMatch> = {}): TournamentMatch {
+  return {
+    id, stage: 0, order: 0, label: id,
+    slotA: { kind: 'participant', participantId: 'p1' },
+    slotB: { kind: 'participant', participantId: 'p2' },
+    resolvedA: 'p1', resolvedB: 'p2', byeA: false, byeB: false,
+    status: 'ready',
+    ...extra,
+  };
+}
+
+function tournamentState(matches: TournamentMatch[], armedMatchId: string | null): TournamentStatePayload {
+  return {
+    tournamentId: 'cup', name: 'テスト杯',
+    match: { doubleMode: true },
+    stage: stageRulesFor('single-elimination'),
+    participants: ['A', 'B'].map((name, i) => ({
+      id: `p${i + 1}`, name, seed: i + 1,
+      programCatalogId: null, builtinCpu: true, programName: '内蔵CPU',
+    })),
+    matches, standings: null,
+    stageMaps: [], thirdPlaceMapId: null, mapGuide: { next: null, usages: [], randomUses: [] }, stageLabels: [],
+    displayView: 'auto', openingStartedAt: null, bracketView: 'auto', autoPlay: { enabled: false, loop: false, announce: false, tieBreak: 'pause', stoppedReason: null },
+    lanes: [{ roomId: 'room', primary: true, armedMatchId }],
+    armedMatchId, boundRoomId: 'room', updatedAt: 0,
+  };
+}
+
+// 両ゲームとも終わっている (awaiting_confirm) 間、armedMatchId は confirmResult まで
+// 残ったまま。運営が「この結果で確定」を押すまでは盤面の結果画面 (result) を見せ続け、
+// トーナメント表 (standby) には進めない — 運営が裁定で結果を変えるかもしれない間に、
+// 確定済みのような表示を観客に見せないため
+describe('baseDisplayScene — 確定待ちの試合の場面選択', () => {
+  it('両ゲーム終了・確定待ち (awaiting_confirm) でも、運営が確定するまでは盤面の結果画面のまま', () => {
+    const state = tournamentState([match('SF1', { status: 'awaiting_confirm' })], 'SF1');
+    expect(baseDisplayScene('finished', state)).toBe('result');
   });
 
+  it('確定して armedMatchId が外れれば、トーナメント表 (standby) へ切り替わる', () => {
+    // 大会全体が終わっていない (award にならない) よう、確定待ちの試合をもう1つ残す
+    const state = tournamentState(
+      [match('SF1', { status: 'done' }), match('SF2', { status: 'ready' })], null,
+    );
+    expect(baseDisplayScene('finished', state)).toBe('standby');
+  });
+
+  it('大会に紐付いていなければ (tournament が無ければ)、これまでどおり盤面の結果画面のまま', () => {
+    expect(baseDisplayScene('finished', null)).toBe('result');
+  });
+
+  // 同点は confirmResult できない (再試合か審判裁定が要る) ので、armedMatchId は
+  // すぐには外れない。運営が「この結果で確定」で同点を認めた (tieAcknowledged) 時点で、
+  // 再試合/裁定のどちらを選ぶかを待つ間もトーナメント表 (スコアと「引き分け」) へ進めてよい
+  it('同点を「この結果で確定」で認めた (tieAcknowledged) ら、確定を待たずトーナメント表へ進める', () => {
+    const state = tournamentState(
+      [
+        match('SF1', { status: 'awaiting_confirm', tieAcknowledged: true }),
+        match('SF2', { status: 'ready' }),
+      ],
+      'SF1',
+    );
+    expect(baseDisplayScene('finished', state)).toBe('standby');
+  });
+
+  it('同点でもまだ認めていなければ (tieAcknowledged が無ければ)、盤面の結果画面のまま', () => {
+    const state = tournamentState(
+      [
+        match('SF1', { status: 'awaiting_confirm' }),
+        match('SF2', { status: 'ready' }),
+      ],
+      'SF1',
+    );
+    expect(baseDisplayScene('finished', state)).toBe('result');
+  });
+});
+
+// 参加者一覧は運営が選んだときだけ、試合の合間 (待機・準備画面) に出る。
+// 対戦中・結果表示・表彰には割り込まない
+describe('displayScene — 参加者一覧', () => {
+  const view = (matches: TournamentMatch[], armed: string | null, displayView: 'auto' | 'participants') =>
+    ({ ...tournamentState(matches, armed), displayView });
   const none = NO_ANNOUNCEMENT;
-  const announcement = { ...NO_ANNOUNCEMENT, visible: true, title: '休憩' };
 
-  it('待機中はプレビューを出す', () => {
-    expect(displayScene('setup', 'map-1', none)).toBe('preview');
-    expect(displayScene('setup', null, none)).toBe('waiting');
+  it('大会の流れでは出ない (進行に合わせるままなら待機画面)', () => {
+    expect(displayScene('setup', view([match('SF1')], null, 'auto'), null, none))
+      .toBe('standby');
   });
 
-  it('アナウンスのほうがプレビューより強い。文面が空なら出さない', () => {
-    expect(displayScene('setup', 'map-1', announcement)).toBe('announce');
-    expect(displayScene('setup', null, { ...NO_ANNOUNCEMENT, visible: true })).toBe('waiting');
+  it('選ぶと、試合の合間 (待機・準備画面) を置き換える', () => {
+    expect(displayScene('setup', view([match('SF1')], null, 'participants'), null, none))
+      .toBe('list');
+    expect(displayScene('setup', view([match('SF1', { status: 'armed' })], 'SF1', 'participants'), null, none))
+      .toBe('list');
   });
 
   it('対戦中・結果表示には割り込まない', () => {
-    expect(displayScene('playing', 'map-1', announcement)).toBe('playing');
-    expect(displayScene('finished', 'map-1', announcement)).toBe('result');
+    const t = view([match('SF1', { status: 'armed' })], 'SF1', 'participants');
+    expect(displayScene('playing', t, null, none)).toBe('playing');
+    expect(displayScene('finished', t, null, none)).toBe('result');
+  });
+
+  it('アナウンスのほうが強い', () => {
+    const announcement = { ...NO_ANNOUNCEMENT, visible: true, title: '休憩' };
+    expect(displayScene('setup', view([match('SF1')], null, 'participants'), null, announcement))
+      .toBe('announce');
+  });
+});
+
+// オープニングは運営開始直後 (まだ1試合もしていない大会) に出る。名簿と同じく
+// 試合の合間だけを置き換え、アナウンスには負ける。曲は専用の BGM
+describe('displayScene — オープニング', () => {
+  const opening = (matches: TournamentMatch[], armed: string | null, openingStartedAt: number | null = 1) =>
+    ({ ...tournamentState(matches, armed), displayView: 'opening' as const, openingStartedAt });
+  const none = NO_ANNOUNCEMENT;
+
+  it('待機画面を置き換え、オープニングの BGM を鳴らす', () => {
+    expect(displayScene('setup', opening([match('SF1')], null), null, none)).toBe('opening');
+    expect(bgmOf({ ...DEFAULT_DISPLAY_PREFS, bgmTrackOpening: 'op.mp3' }, 'opening', 0).track).toBe('op.mp3');
+  });
+
+  it('流すまでは静止画で、曲は既定では鳴らさない。設定すれば鳴らせる', () => {
+    expect(displayScene('setup', opening([match('SF1')], null, null), null, none)).toBe('opening-still');
+    expect(bgmOf(DEFAULT_DISPLAY_PREFS, 'opening-still', 0).track).toBe('none');
+    expect(bgmOf({ ...DEFAULT_DISPLAY_PREFS, bgmTrackOpeningStill: 'still.mp3' }, 'opening-still', 0).track)
+      .toBe('still.mp3');
+  });
+
+  it('アナウンスのほうが強い', () => {
+    const announcement = { ...NO_ANNOUNCEMENT, visible: true, title: '開会式' };
+    expect(displayScene('setup', opening([match('SF1')], null), null, announcement))
+      .toBe('announce');
   });
 });

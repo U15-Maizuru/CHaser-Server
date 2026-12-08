@@ -5,6 +5,7 @@ import { useGameState } from '../hooks/useGameState';
 import { useMatchConfig } from '../hooks/useMatchConfig';
 import { useMapGenParams, toMapParams } from '../hooks/useMapGenParams';
 import { useCurrentMap } from '../hooks/useCurrentMap';
+import { useFrozenTournamentState } from '../hooks/useFrozenTournamentState';
 import { useEnvConfig } from '../hooks/useEnvConfig';
 import { useGamePhaseSound } from '../hooks/useGamePhaseSound';
 import { useStartCountdown } from '../hooks/useStartCountdown';
@@ -50,7 +51,7 @@ export function ControlMode({ wsUrl, httpBase, roomId }: { wsUrl: string; httpBa
   useGamePhaseSound({
     httpBase: httpBase,
     snapshot, serverStatus, gameEnd, turnInfo: state.turnInfo, countdown,
-    muted: displayPrefs.muted, enabled: false,
+    awarding: false, muted: displayPrefs.muted, enabled: false,
   });
 
   const [showSettings,       setShowSettings]       = useState(false);
@@ -68,6 +69,14 @@ export function ControlMode({ wsUrl, httpBase, roomId }: { wsUrl: string; httpBa
   const roundResults = serverStatus?.roundResults ?? [];
   // マップを差し替えてよいか (バックエンドの RoundController.canEditMap と同じ条件)
   const canEditMap   = phase === 'setup' && roundResults.length === 0;
+
+  // 大会運営パネルで試合結果を確定すると、tournamentState は armedMatchId=null へ
+  // 即座に更新される (DisplayMode.tsx のコメント参照)。コントロール窓には暗転が無く
+  // MainWindow を出し続けるので、対策なしだと確定した瞬間に選手名が大会登録名から
+  // プログラム自己申告名に切り替わって見えてしまう。setup 中
+  // (次の試合の準備中) だけ tournamentState を追いかけ、対戦が始まったら (phase が
+  // setup を離れたら) 結果確定を挟んでも次の setup に戻るまでその値を凍結する
+  const tournamentForMatch = useFrozenTournamentState(state.tournamentState, phase === 'setup');
 
   // 2ゲーム制/リピート/デモはサーバーが真実を持つ状態 (ServerStatusPayload) なので、
   // クライアントにキャッシュを持たず、そのまま表示してそのまま送る。ローカルに下書きを
@@ -220,6 +229,7 @@ export function ControlMode({ wsUrl, httpBase, roomId }: { wsUrl: string; httpBa
               variant="control"
               countdown={countdown}
               displayTitle={displayPrefs.displayTitle}
+              tournament={tournamentForMatch}
             />
           )}
         </div>
