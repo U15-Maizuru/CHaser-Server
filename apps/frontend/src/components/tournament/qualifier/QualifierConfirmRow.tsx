@@ -1,0 +1,40 @@
+import { WIN_BASE } from '../../../ui';
+import { btnGhost, btnPrimary, confirmRow, hint } from './styles';
+
+// 決勝進出者の確定 / 確定の取り消し。予選が終わってから決勝トーナメントに移るための一手。
+
+export interface QualifierConfirmRowProps {
+  /** 閲覧画面に出している予選の呼び名 (「予選リーグ」) */
+  stageName: string;
+  confirmed: boolean;
+  onConfirm: (confirmed: boolean) => void;
+}
+
+export function QualifierConfirmRow({ stageName, confirmed, onConfirm }: QualifierConfirmRowProps) {
+  if (confirmed) {
+    return (
+      <div style={confirmRow}>
+        <span style={confirmedNote}>
+          ✓ 確定済み — 閲覧画面は決勝トーナメント表になりました
+        </span>
+        <button style={btnGhost} onClick={() => onConfirm(false)}>確定を取り消す</button>
+      </div>
+    );
+  }
+  return (
+    <div style={confirmRow}>
+      <span style={{ ...hint, flex: 1, minWidth: 200 }}>
+        閲覧画面には<strong>{stageName}の最終結果</strong>を出しています。
+        上の決勝進出者でよければ確定してください。確定すると決勝トーナメント表に切り替わり、
+        決勝の試合を準備できるようになります。
+      </span>
+      <button style={btnPrimary} onClick={() => onConfirm(true)}>
+        この決勝進出者で確定 ▶
+      </button>
+    </div>
+  );
+}
+
+const confirmedNote: React.CSSProperties = {
+  fontSize: 12, flexShrink: 0, color: WIN_BASE, flex: 1, minWidth: 180,
+};

@@ -19,7 +19,7 @@ import {
 //
 // 大会を最後まで進めるだけなら上の1枚しか見なくてよく、タブは
 //   大会 … 運営する大会を選ぶ・作る・書き出す (結果・大会データ)
-//   進行 … 参加アプリの接続、試合の一覧と巻き戻し
+//   進行 … 参加アプリの接続、決勝進出者の確認、試合の一覧と巻き戻し
 //   表示 … 観戦画面に出すもの (アナウンス・表・名簿・表の見せ方)
 //   設定 … 回戦ごとのマップ・同時に行う試合数・オートプレイ
 // と、運営の関心ごとに分ける。観戦画面の表示に関わる操作は「表示」に集める。
@@ -148,8 +148,9 @@ export function TournamentPanel({
         <ResultConfirmDialog
           match={awaiting}
           participants={state.participants}
-          // リーグの試合は引き分けをそのまま確定できる
-          isLeague={state.stage.format === 'league'}
+          // 予選リーグの試合は引き分けをそのまま確定できる。1つの大会に予選と決勝が
+          // 同居するので、形式ではなくその試合が予選かどうかで決める
+          isLeague={awaiting.group !== undefined || state.stage.format === 'league'}
           httpBase={httpBase}
           // 回戦ごとのマップも「固定マップ運用」— リセットしても引き直されないので
           // 同点の再試合では別マップを選ばせる (バックエンドの discardResult と同じ判定)

@@ -1,5 +1,5 @@
 import type { MapCatalogEntry, TournamentStatePayload } from '@u15/ws-types';
-import { hasBracket, isConsolationMatch } from '@u15/ws-types';
+import { groupStageCount, hasBracket, isConsolationMatch } from '@u15/ws-types';
 import type { TournamentCommands } from '../../../hooks/useGameState';
 import { Field, Hint, Section, Select } from '../../../ui';
 import { AutoPlaySection } from './AutoPlaySection';
@@ -28,9 +28,11 @@ export function SettingsTab({ state, maps, commands }: SettingsTabProps) {
 /**
  * 回戦ごとのマップ。
  *
- * 回戦名はバックエンドが組み立てた stageLabels を使う (UI 側で回戦数を数え直さない)。
+ * 予選リーグの節は大会の設定に従うだけなので出さない。回戦名はバックエンドが組み立てた
+ * stageLabels を使う (UI 側で節数を数え直さない)。
  */
 function StageMapSection({ state, maps, commands }: SettingsTabProps) {
+  const offset = groupStageCount(state.matches);
   // id を 'THIRD' と決め打ちしない — bracket.ts の命名に依存せず、敗者戦かどうかで見分ける
   const thirdPlaceMatchId = state.matches.find(isConsolationMatch)?.id ?? null;
 
@@ -41,6 +43,7 @@ function StageMapSection({ state, maps, commands }: SettingsTabProps) {
         準備済みの試合が同じ回戦なら、その場で読み直します。
       </Hint>
       {state.stageMaps.map((mapId, stage) => {
+        if (stage < offset) return null;
         const label = state.stageLabels[stage] ?? `第${stage + 1}回戦`;
         return (
           <Field key={stage} label={label} labelWidth={88}>

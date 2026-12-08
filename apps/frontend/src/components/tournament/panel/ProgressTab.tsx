@@ -1,12 +1,13 @@
 import type { ParticipantCodeStatus, TournamentMatch, TournamentStatePayload } from '@u15/ws-types';
-import { compareByPlayOrder, isByeMatch } from '@u15/ws-types';
+import { compareByPlayOrder, hasQualifying, isByeMatch } from '@u15/ws-types';
 import { AppConnectionStrip } from './AppConnectionStrip';
 import type { TournamentCommands } from '../../../hooks/useGameState';
 import { confirmDialog } from '../../../lib/nativeDialog';
+import { QualifierSection } from '../qualifier/QualifierSection';
 import { MatchCard } from '../board/MatchCard';
 import { Button, Hint, Section } from '../../../ui';
 
-// 大会の進み具合。参加アプリの接続、試合の一覧と巻き戻し — 運営中に見るものだけ。
+// 大会の進み具合。参加アプリの接続、決勝進出者の確認、試合の一覧と巻き戻し — 運営中に見るものだけ。
 // 結果の書き出しは運営を終えた後にも要るので「大会」タブの大会の行にある (終了直後は「今やること」にも出る)。
 
 /** 確定した試合のゲームを観戦画面でリプレイする。渡さなければボタンは出ない */
@@ -33,6 +34,15 @@ export function ProgressTab({ state, commands, replay, appStatuses }: ProgressTa
   return (
     <>
       {appStatuses && <AppConnectionStrip tournamentId={state.tournamentId} statuses={appStatuses} />}
+
+      {/* 決勝進出者。同点で決まらなかった枠を運営が差し替える */}
+      {hasQualifying(state.stage.format) && (
+        <QualifierSection
+          state={state}
+          onChange={commands.setQualifier}
+          onConfirm={commands.confirmQualifiers}
+        />
+      )}
 
       <Section title={`試合 (${done}/${played.length} 完了)`}>
         <Hint>
