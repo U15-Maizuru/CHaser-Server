@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type {
-  ClientType, InlineMapData, MapCatalogEntry, ServerStatusPayload,
+  AppConfig, ClientType, InlineMapData, MapCatalogEntry, ParticipantCodeStatus, ServerStatusPayload,
 } from '@u15/ws-types';
 import { countObj, MapObject } from '@u15/ws-types';
 import { TeamSetupPanel } from './TeamSetupPanel';
@@ -27,7 +27,9 @@ interface Props {
   currentMap:           InlineMapData | null;
   /** マップを差し替えてよいか (バックエンドの RoundController.canEditMap と同じ条件) */
   canEditMap:           boolean;
-  onSetClient:          (slot: 0 | 1, type: ClientType, catalogId?: string) => void;
+  onSetClient:          (slot: 0 | 1, type: ClientType, catalogId?: string, app?: AppConfig) => void;
+  /** 参加アプリの枠で選べる参加コード */
+  participantCodes:     ParticipantCodeStatus[];
   onDeleteProgram:      (slot: 0 | 1) => void;
   onOpenLibraryManager: () => void;
   onApplyMapEntry:      (entry: MapCatalogEntry) => void;
@@ -42,7 +44,7 @@ interface Props {
 
 export function StartupDialog({
   status, httpBase, roomId, displayTitle, theme, currentMap, canEditMap,
-  onSetClient, onDeleteProgram, onOpenLibraryManager,
+  onSetClient, participantCodes, onDeleteProgram, onOpenLibraryManager,
   onApplyMapEntry, onApplyMapParams, onOpenMapEditor,
   onSaveCurrentMap, onDownloadCurrentMap, onOpenMapLibrary,
 }: Props) {
@@ -106,7 +108,8 @@ export function StartupDialog({
           localIP={status.localIP}
           httpBase={httpBase}
           roomId={roomId}
-          onSetType={(type, catalogId) => onSetClient(0, type, catalogId)}
+          participantCodes={participantCodes}
+          onSetType={(type, catalogId, app) => onSetClient(0, type, catalogId, app)}
           onDeleteProgram={() => onDeleteProgram(0)}
           onOpenLibraryManager={onOpenLibraryManager}
         />
@@ -136,7 +139,8 @@ export function StartupDialog({
           localIP={status.localIP}
           httpBase={httpBase}
           roomId={roomId}
-          onSetType={(type, catalogId) => onSetClient(1, type, catalogId)}
+          participantCodes={participantCodes}
+          onSetType={(type, catalogId, app) => onSetClient(1, type, catalogId, app)}
           onDeleteProgram={() => onDeleteProgram(1)}
           onOpenLibraryManager={onOpenLibraryManager}
         />
