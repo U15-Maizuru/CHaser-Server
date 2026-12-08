@@ -69,8 +69,8 @@ export async function armMatch(
   const rules   = b.loaded.def.match;
   const codeOf  = (id: string) => b.loaded.def.participants.find(p => p.id === id)?.code;
   const configs = [
-    slotConfigOf(rules, a, 0, lane.roomId, codeOf),
-    slotConfigOf(rules, bp, 1, lane.roomId, codeOf),
+    slotConfigOf(rules, a, 0, lane.roomId, { opponent: bp, codeOf }),
+    slotConfigOf(rules, bp, 1, lane.roomId, { opponent: a, codeOf }),
   ];
 
   const manager = managerOf(env, lane.roomId);
@@ -209,11 +209,19 @@ function reapplyArmedMaps(
  * slotA/slotB は試合グラフの構造 (winner-of/group-rank/participant への参照) ごと
  * 入れ替える。`updateMatch` は resolveMatches を呼び直さないので、resolvedA/B・byeA/B も
  * 同時に手で入れ替える必要がある — でないと表示と実際の割り当てがズレる。
+ *
+ * BOT対戦予選の予選試合は対象外 (全参加者が同一条件で測られるのがこの形式の根拠なので、
+ * 参加者ごとに手番を変える余地は持たせない)。
  */
 export function swapSides(env: CommandEnv, b: Binding, matchId: string): void {
   const match = requireMatch(b, matchId);
   if (match.status !== 'ready') {
     throw new TournamentError(`この試合は今は先攻・後攻を入れ替えられません (${match.status})`);
+  }
+  if (b.loaded.def.stage.format === 'bot-then-bracket' && match.group !== undefined) {
+    throw new TournamentError(
+      'BOT対戦予選は全参加者が同じ条件で戦うため、先攻・後攻を入れ替えられません',
+    );
   }
   updateMatch(b, matchId, m => ({
     ...m,
@@ -350,7 +358,17 @@ export function setStageMap(
     throw new TournamentError('回戦ごとのマップはトーナメント (勝ち上がり) でのみ設定できます');
   }
   if (stage < groupStageCount(b.loaded.state.matches)) {
-    throw new TournamentError('予選リーグの節にはマップを個別指定できません (大会の設定が使われます)');
+    // BOT対戦予選は「全参加者が同じマップ」が形式の根拠なので、予選のマップも差し替えられる。
+    // ただし1試合でも終わっていたら、そこから先だけ別マップになって条件が崩れる
+    if (b.loaded.def.stage.format !== 'bot-then-bracket') {
+      throw new TournamentError('予選リーグの節にはマップを個別指定できません (大会の設定が使われます)');
+    }
+    if (b.loaded.state.matches.some(m => m.group !== undefined && m.status === 'done')) {
+      throw new TournamentError(
+        'BOT対戦予選は全参加者が同じマップで戦う必要があります。'
+        + '実施済みの試合があるのでマップは変更できません (変えるなら予選をやり直してください)',
+      );
+    }
   }
 
   decide(b, d => ({ ...d, stageMaps: { ...d.stageMaps, [String(stage)]: mapCatalogId } }));
@@ -393,21 +411,22 @@ export function setMatchMap(
 /** 参加者をスロット設定へ解決する (副作用なし。失敗するならここで分かる) */
 function slotConfigOf(
   rules: MatchRules, p: ResolvedParticipant, slot: 0 | 1, roomId: string,
-  codeOf: (participantId: string) => string | undefined,
+  ctx: { opponent: ResolvedParticipant; codeOf: (participantId: string) => string | undefined },
 ): { slot: 0 | 1; type: ClientType; processConfig?: ProcessConfig; appConfig?: AppConfig } {
   if (p.builtinCpu) return { slot, type: 'cpu' };
   // 参加者が自分の PC からつないでくる大会。枠をそのポート (先攻・後攻で固定) の待ち受けにする。
   // 2ゲーム制の第2ゲームは、参加者が反対側のポートへつなぎ直す (サーバーは両ポートで待ち直す)
   if (connectsByTcp(rules, p)) return { slot, type: 'tcp' };
-  // 参加アプリで繋いでくる参加者。大会データのその参加者の行にある参加コードを呼び出す
+  // 参加アプリで繋いでくる参加者。大会データのその参加者の行にある参加コードを呼び出す。
+  // 相手が運営BOT かどうかは大会が知っているので明示する (参加アプリが作戦表の欄を選ぶのに使う)
   if (connectsByApp(rules, p)) {
-    const code = codeOf(p.id);
+    const code = ctx.codeOf(p.id);
     if (!code) {
       // コードは大会を取り込むときに付く。フォルダへ直接置いた大会だと無いことがある
       throw new TournamentError(
         `${p.name} の参加コードがありません。運営を終了し、大会を「編集」して保存し直すと付きます`);
     }
-    return { slot, type: 'app', appConfig: { code } };
+    return { slot, type: 'app', appConfig: { code, vsBot: ctx.opponent.isBot === true } };
   }
 
   if (!p.programCatalogId) {

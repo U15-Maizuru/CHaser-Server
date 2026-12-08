@@ -1,8 +1,8 @@
 import type { StandingRow, TournamentMatch } from '@u15/ws-types';
-import { compareByPlayOrder, groupLabel } from '@u15/ws-types';
+import { botResultMark, compareByPlayOrder, groupLabel, hasBotStage } from '@u15/ws-types';
 import { computeStandings } from './standings.js';
 import { type LoadedTournament } from './TournamentStore.js';
-import { leaguePointsOf } from './matchGraph.js';
+import { leaguePointsOf, rankByOf } from './matchGraph.js';
 import { groupStandingsOf, qualifiersOf, resolveParticipants } from './payload.js';
 
 // 大会結果の書き出し。大会後の記録・表彰に使う。
@@ -71,7 +71,9 @@ export function matchesCsv(loaded: LoadedTournament): string {
     // 「予選 第1節」と「決勝T 1回戦」が同じ数字で並んで見分けられない
     const base: unknown[] = [
       m.id,
-      m.group === undefined ? '決勝T' : `予選${groupLabel(m.group)}`,
+      m.group === undefined         ? '決勝T'
+      : hasBotStage(loaded.def.stage.format) ? '予選'
+      :                                `予選${groupLabel(m.group)}`,
       m.stage + 1, m.label, statusLabel(m),
       m.byeA ? '(不戦)' : nameOf(m.resolvedA),
       m.byeA ? ''       : affOf(m.resolvedA),
@@ -109,6 +111,12 @@ const STANDINGS_HEADER = [
   '順位', 'プレイヤー', '所属', '試合数', '勝', '分', '敗', '勝ち点', '合計ポイント', '同順位',
 ];
 
+// BOT対戦予選は勝ち点で順位を付けないので勝ち点列を出さず、代わりに順位を決めた内訳を出す
+// (「合計 → 一撃 → アイテム」の順に見れば、同点がどこで割れたのかが読める)
+const BOT_STANDINGS_HEADER = [
+  '順位', 'プレイヤー', '所属', '結果', '合計ポイント', '一撃ボーナス', 'アイテムポイント', '総取りボーナス', '同順位',
+];
+
 /**
  * 順位表の CSV。
  *
@@ -119,20 +127,27 @@ export function standingsCsv(loaded: LoadedTournament): string {
   const ps     = resolveParticipants(loaded);
   const nameOf = (id: string) => ps.find(p => p.id === id)?.name ?? id;
   const affOf  = (id: string) => ps.find(p => p.id === id)?.affiliation ?? '';
+  const bot    = hasBotStage(loaded.def.stage.format);
 
-  const row = (s: StandingRow): unknown[] => [
-    s.rank, nameOf(s.participantId), affOf(s.participantId),
-    s.played, s.wins, s.draws, s.losses,
-    s.points, s.totalPoints, s.tied ? 'はい' : '',
-  ];
+  const row = (s: StandingRow): unknown[] => (bot
+    ? [
+        s.rank, nameOf(s.participantId), affOf(s.participantId), botResultMark(s),
+        s.totalPoints, s.strikePoints, s.itemPoints, s.sweepPoints, s.tied ? 'はい' : '',
+      ]
+    : [
+        s.rank, nameOf(s.participantId), affOf(s.participantId),
+        s.played, s.wins, s.draws, s.losses,
+        s.points, s.totalPoints, s.tied ? 'はい' : '',
+      ]);
 
-  const header = STANDINGS_HEADER;
+  const header = bot ? BOT_STANDINGS_HEADER : STANDINGS_HEADER;
 
   const groups = groupStandingsOf(loaded);
   if (groups) {
     const rows: unknown[][] = [];
     for (const g of groups) {
-      rows.push([`${g.label}リーグ`]);
+      // BOT対戦予選は1グループしか無いので「Aリーグ」と名乗る意味が無い
+      rows.push([bot ? 'BOT対戦予選' : `${g.label}リーグ`]);
       rows.push(header);
       for (const s of g.standings) rows.push(row(s));
       rows.push([]);
@@ -146,8 +161,8 @@ export function standingsCsv(loaded: LoadedTournament): string {
 function standingsOf(loaded: LoadedTournament): StandingRow[] {
   const ps = resolveParticipants(loaded);
   return computeStandings(
-    ps.map(p => p.id),
-    loaded.state.matches, leaguePointsOf(loaded.def),
+    ps.filter(p => !p.isBot).map(p => p.id),
+    loaded.state.matches, leaguePointsOf(loaded.def), rankByOf(loaded.def),
   );
 }
 

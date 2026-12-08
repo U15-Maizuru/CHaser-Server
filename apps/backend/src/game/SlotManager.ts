@@ -42,7 +42,7 @@ interface SlotInfo {
   error?:        string;
 }
 
-/** 相手がボットとみなすスロットの種類 (内蔵の CPU) */
+/** 相手が運営BOT とみなすスロットの種類 (AppConfig.vsBot の省略時) */
 const BOT_TYPES: readonly ClientType[] = ['cpu', 'demo-careful', 'demo-bold'];
 
 // Events emitted:
@@ -304,10 +304,13 @@ export class SlotManager extends EventEmitter {
     }
   }
 
-  /** 相手が変わると「ボット戦か」が変わるので、向かいの 'app' を呼び出し直す */
+  /**
+   * 相手が変わると「ボット戦か」が変わるので、向かいの 'app' を呼び出し直す。
+   * 大会が vsBot を明示しているときは、相手の枠の種類に左右されないので呼び直さない
+   */
   private recallAppIfOpponentChanged(slot: 0 | 1): void {
     const info = this.slots[slot];
-    if (info.type !== 'app' || !info.app) return;
+    if (info.type !== 'app' || !info.app || info.appConfig?.vsBot !== undefined) return;
     disconnect(info);
     this.callApp(slot);
   }
@@ -328,7 +331,7 @@ export class SlotManager extends EventEmitter {
     const app = new AppClient(this.appHub, info.appConfig.code, {
       game:  this.currentGame(),
       side:  slot === 0 ? 'first' : 'second',
-      vsBot: BOT_TYPES.includes(other.type),
+      vsBot: info.appConfig.vsBot ?? BOT_TYPES.includes(other.type),
     }, this.timeoutMs);
     info.app   = app;
     info.state = 'waiting';
