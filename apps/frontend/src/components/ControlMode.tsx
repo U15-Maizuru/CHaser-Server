@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ClientStatusPayload, InlineMapData, MapCatalogEntry, SoundKey } from '@u15/ws-types';
-import { DEFAULT_DISPLAY_PREFS, MapObject } from '@u15/ws-types';
+import { DEFAULT_DISPLAY_PREFS, MapObject, NO_ANNOUNCEMENT } from '@u15/ws-types';
 import { useGameState } from '../hooks/useGameState';
 import { useMatchConfig } from '../hooks/useMatchConfig';
 import { useMapGenParams, toMapParams } from '../hooks/useMapGenParams';
@@ -269,4 +269,5 @@ const defaultStatus = {
   mapSource:    { kind: 'random' as const },
   displayPrefs: DEFAULT_DISPLAY_PREFS,
   previewMapId: null,
+  announcement: NO_ANNOUNCEMENT,
 };

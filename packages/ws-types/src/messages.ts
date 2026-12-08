@@ -2,6 +2,7 @@
 // protocol.ts / replay.ts の型を参照するので、依存の順は protocol → replay → messages。
 
 import type {
+  AnnouncementState,
   AppConfig,
   ClientType,
   DisplayPrefs,
@@ -49,6 +50,11 @@ export type FrontendMessage =
   | { type: 'request_repeat' }
   | { type: 'set_dark_mode';     payload: { enabled: boolean } }
   | { type: 'set_display_prefs'; payload: Partial<DisplayPrefs> }
+  /**
+   * 観戦画面に出す運営アナウンス。文面 (title/body) と表示 (visible) を別々に送れる
+   * ように差分で受ける — 出したまま文面だけ直す・文面を残したまま消す、の両方をするため
+   */
+  | { type: 'set_announcement';  payload: Partial<AnnouncementState> }
   | { type: 'manual_action';     payload: { slot: 0 | 1; action: number; rote: number } }
   // --- リプレイ (観戦画面に盤面を出す。操作は別の窓から送る) ---
   /** 保存されたゲームを開く。対戦中は断られる */
