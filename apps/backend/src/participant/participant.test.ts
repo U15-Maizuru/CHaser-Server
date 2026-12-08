@@ -67,6 +67,14 @@ describe('参加コード', () => {
     expect(normalizeCode('ab-cd ef')).toBe('ABCDEF');
   });
 
+  it('大会の参加者ぶんの行 (大会データへ移す前の形の名残) は読み込まない', () => {
+    const file = path.join(dir, 'codes.json');
+    fs.writeFileSync(file, JSON.stringify({ entries: [
+      { code: 'AAAA2222', name: '練習', createdAt: '2026-01-01' },
+      { code: 'BBBB3333', name: '大会', tournamentId: 't1', participantId: 'p1', createdAt: '2026-01-01' },
+    ] }));
+    expect(new ParticipantCodeStore(file).list().map(e => e.name)).toEqual(['練習']);
+  });
 });
 
 describe('参加アプリの入口と、スロット app', () => {

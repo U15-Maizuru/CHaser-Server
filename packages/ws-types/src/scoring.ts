@@ -1,4 +1,8 @@
-// 競技ルールの得点・勝敗判定の純関数。
+// 競技ルールの得点・勝敗判定のうち、バックエンドとフロントエンドの両方が必要とする純関数。
+//
+// 元は apps/frontend/src/lib/{roundSide,setResult}.ts にあったが、大会運営機能
+// (apps/backend/src/tournament) がサーバー側で試合勝者を求める必要が出たため共有パッケージへ
+// 移した。フロント側の元ファイルは re-export のシムとして残してある。
 //
 // 依存は ./protocol.js のみ。index.ts (このファイルを re-export する側) から import すると
 // 循環参照になり、Winner のような実行時 enum の初期化順が壊れるので絶対にしないこと。
