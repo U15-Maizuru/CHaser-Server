@@ -3,6 +3,7 @@ import { PortPool } from './network/PortPool.js';
 import { ServerManager } from './game/ServerManager.js';
 import type { GameSession } from './game/Game.js';
 import type { ManualClient } from './clients/ManualClient.js';
+import type { ParticipantHub } from './participant/ParticipantHub.js';
 import type { RoomSummary, ServerPhase, ServerStatusPayload, WsMessage } from '@u15/ws-types';
 
 const ROOM_TTL_MS = 30 * 60 * 1000; // 30分
@@ -30,6 +31,8 @@ export class RoomManager {
   onRoomReplay?:    (roomId: string, msgs: WsMessage[]) => void;
   onManualClient?:  (roomId: string, mc: ManualClient) => void;
   onRoomDestroyed?: (roomId: string) => void;
+  /** 参加アプリの入口。部屋を作る前に設定しておくと、どの部屋の 'app' スロットからも呼び出せる */
+  appHub: ParticipantHub | null = null;
 
   constructor(webPortRange?: [number, number]) {
     this.pool = webPortRange ? new PortPool(webPortRange[0], webPortRange[1]) : null;
@@ -59,6 +62,7 @@ export class RoomManager {
 
     const roomId  = id ?? randomUUID();
     const manager = new ServerManager(ports, undefined, undefined, undefined, { persistSettings });
+    if (this.appHub) manager.setAppHub(this.appHub);
     manager.setRoomId(roomId);
     const room: Room = {
       id:         roomId,

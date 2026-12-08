@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { REPLAY_INACTIVE } from '@u15/ws-types';
 import { useWsConnection } from './useWsConnection';
 import type {
+  AppConfig,
   ClientType,
   DisplayPrefs,
   GameEndPayload,
@@ -9,6 +10,7 @@ import type {
   InlineMapData,
   LobbyMessage,
   MapParams,
+  ParticipantCodeStatus,
   ReplaySpeed,
   ReplayStatePayload,
   ServerStatusPayload,
@@ -41,7 +43,13 @@ export interface GameStateHook {
   lastError:    string | null;
   clearError:   () => void;
   // Commands
-  setClient:        (slot: 0 | 1, type: ClientType, catalogId?: string) => void;
+  setClient:        (slot: 0 | 1, type: ClientType, catalogId?: string, appConfig?: AppConfig) => void;
+  /**
+   * 参加コードの一覧 (全ルーム共通) と、その発行・取り消し
+   */
+  participantCodes: ParticipantCodeStatus[];
+  issueParticipantCodes:  (names: string[]) => void;
+  revokeParticipantCode:  (code: string) => void;
   deleteProgram:    (slot: 0 | 1) => void;
   requestStart:     () => void;
   requestReset:     () => void;
@@ -73,12 +81,14 @@ export function useGameState(wsUrl: string, roomId: string): GameStateHook {
   const [manualRequest, setManualRequest] = useState<{ slot: 0 | 1; aroundData: number[] } | null>(null);
   const [lastError,     setLastError]     = useState<string | null>(null);
   const [replay,        setReplay]        = useState<ReplayStatePayload>(REPLAY_INACTIVE);
+  const [participantCodes, setParticipantCodes] = useState<ParticipantCodeStatus[]>([]);
   // server_status の処理から最新の値を見る。リプレイ中は phase='setup' のまま盤面を出しているので、
   // setup への戻りと取り違えて盤面を消してはいけない
   const replayActiveRef = useRef(false);
 
   const { isConnected, send } = useWsConnection<WsMessage | LobbyMessage>(wsUrl, [
     { type: 'join_room', payload: { roomId } },
+    { type: 'participant_codes_request' },
   ], (msg) => {
     switch (msg.type) {
       // ロビー向けメッセージ。ルーム参加後のこのフックでは扱わない (呼び出し側の
@@ -124,6 +134,9 @@ export function useGameState(wsUrl: string, roomId: string): GameStateHook {
       case 'game_end':
         setGameEnd(msg.payload);
         break;
+      case 'participant_codes':
+        setParticipantCodes(msg.payload.entries);
+        break;
     }
   });
 
@@ -137,7 +150,10 @@ export function useGameState(wsUrl: string, roomId: string): GameStateHook {
     manualRequest,
     lastError,
     clearError:       ()                           => setLastError(null),
-    setClient:        (slot, type, catalogId) => send({ type: 'set_client', payload: { slot, clientType: type, catalogId } }),
+    setClient:        (slot, type, catalogId, appConfig) => send({ type: 'set_client', payload: { slot, clientType: type, catalogId, appConfig } }),
+    participantCodes,
+    issueParticipantCodes:  (names) => send({ type: 'participant_codes_issue', payload: { names } }),
+    revokeParticipantCode:  (code)  => send({ type: 'participant_codes_revoke', payload: { code } }),
     deleteProgram:    (slot)                       => send({ type: 'delete_program',    payload: { slot } }),
     requestStart:     ()                           => send({ type: 'request_start' }),
     requestReset:     ()                           => send({ type: 'request_reset' }),

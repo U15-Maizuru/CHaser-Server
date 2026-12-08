@@ -15,9 +15,12 @@ import { buildProcessConfig } from './processConfig.js';
 import { SCENE_FADE_MS, START_COUNTDOWN_SECONDS } from '@u15/ws-types';
 import type { ManualClient } from '../clients/ManualClient.js';
 import type { BaseClient } from '../network/BaseClient.js';
+import { AppClient } from '../participant/AppClient.js';
+import type { ParticipantHub } from '../participant/ParticipantHub.js';
 import { getCatalogEntry, pickRandomPair } from '../programCatalog.js';
 import { getMapCatalogEntry } from '../mapCatalog.js';
 import type {
+  AppConfig,
   ClientType,
   DisplayPrefs,
   InlineMapData,
@@ -133,7 +136,7 @@ export class ServerManager extends EventEmitter {
    * 断ったときは理由を返す (成功は null)。
    */
   async setClientChoice(
-    slot: 0 | 1, type: ClientType, choice: { catalogId?: string },
+    slot: 0 | 1, type: ClientType, choice: { catalogId?: string; appConfig?: AppConfig },
   ): Promise<string | null> {
     let processConfig: ProcessConfig | undefined;
     if (type === 'process' && choice.catalogId !== undefined) {
@@ -141,13 +144,18 @@ export class ServerManager extends EventEmitter {
       if (!entry) return 'プログラムがライブラリに見つかりません';
       processConfig = buildProcessConfig(entry, slot, this.roomId);
     }
-    await this.setClientType(slot, type, processConfig);
+    await this.setClientType(slot, type, processConfig, choice.appConfig);
     return null;
   }
 
-  async setClientType(slot: 0 | 1, type: ClientType, processConfig?: ProcessConfig): Promise<void> {
+  async setClientType(slot: 0 | 1, type: ClientType, processConfig?: ProcessConfig, appConfig?: AppConfig): Promise<void> {
     if (!this.round.canStart()) return; // setup フェーズ以外は変更不可
-    await this.slots.setClientType(slot, type, processConfig);
+    await this.slots.setClientType(slot, type, processConfig, appConfig);
+  }
+
+  /** 参加アプリの入口を配線する ('app' のスロットが呼び出しに使う) */
+  setAppHub(hub: ParticipantHub): void {
+    this.slots.setAppHub(hub, () => this.round.currentRound);
   }
 
   deleteProgram(slot: 0 | 1): void {
@@ -310,6 +318,11 @@ export class ServerManager extends EventEmitter {
     if (token !== this.gameToken) return;
     this.activeSession = null;
     this.activeClients = null;
+
+    // 参加アプリには、ゲームの結果を参加者から見た形で知らせる
+    clients.forEach((c, i) => {
+      if (c instanceof AppClient) c.notifyResult(result.status, result.state.teamScore, i as 0 | 1);
+    });
 
     // ゲーム結果を記録
     const roundResult = buildRoundResult(

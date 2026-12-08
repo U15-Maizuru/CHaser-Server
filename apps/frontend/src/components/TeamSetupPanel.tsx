@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import type { CatalogEntry, ClientStatusPayload, ClientType } from '@u15/ws-types';
+import type { AppConfig, CatalogEntry, ClientStatusPayload, ClientType, ParticipantCodeStatus } from '@u15/ws-types';
+import { formatParticipantCode } from '@u15/ws-types';
 import { slotStateLabel } from '../lib/slotStateLabel';
 import { LibrarySection } from './LibrarySection';
 import { ProgramLibrarySection } from './ProgramLibrarySection';
@@ -23,13 +24,16 @@ interface Props {
   httpBase:             string;
   roomId:               string;
   /** catalogId: process のときに使うプログラムライブラリの ID */
-  onSetType:            (type: ClientType, catalogId?: string) => void;
+  onSetType:            (type: ClientType, catalogId?: string, app?: AppConfig) => void;
+  participantCodes:     ParticipantCodeStatus[];
   onDeleteProgram:      () => void;
   onOpenLibraryManager: () => void;
 }
 
 const TYPE_LABELS: { type: ClientType; label: string }[] = [
   { type: 'process', label: 'プログラム' },
+  // 参加者の PC で動く参加アプリを、参加コードで呼び出す
+  { type: 'app',     label: '参加アプリ' },
   { type: 'tcp',     label: 'TCP接続'   },
   { type: 'cpu',     label: 'CPU'        },
   { type: 'manual',  label: '手動操作'  },
@@ -38,7 +42,7 @@ const TYPE_LABELS: { type: ClientType; label: string }[] = [
   { type: 'demo-bold',    label: 'デモ (積極派)' },
 ];
 
-export function TeamSetupPanel({ slot, label, color, bgColor, darkColor, info, localIP, httpBase, roomId, onSetType, onDeleteProgram, onOpenLibraryManager }: Props) {
+export function TeamSetupPanel({ slot, label, color, bgColor, darkColor, info, localIP, httpBase, roomId, onSetType, participantCodes, onDeleteProgram, onOpenLibraryManager }: Props) {
   const [showError, setShowError] = useState(false);
   const [selectedEntry, setSelectedEntry] = useState<CatalogEntry | null>(null);
 
@@ -99,6 +103,27 @@ export function TeamSetupPanel({ slot, label, color, bgColor, darkColor, info, l
                 選択を解除
               </button>
             )}
+          </div>
+        )}
+
+        {/* 呼び出す参加アプリ (参加コード)。繋がっている参加者を上に出す */}
+        {info.type === 'app' && (
+          <div style={s.uploadSection}>
+            <select
+              style={s.codeSelect}
+              value={info.appCode ?? ''}
+              onChange={e => { if (e.target.value) onSetType('app', undefined, { code: e.target.value }); }}
+            >
+              <option value="">参加者を選ぶ…</option>
+              {[...participantCodes]
+                .sort((a, b) => Number(b.connected) - Number(a.connected))
+                .map(c => (
+                  <option key={c.code} value={c.code}>
+                    {c.connected ? '● ' : '○ '}{c.name} ({formatParticipantCode(c.code)})
+                  </option>
+                ))}
+            </select>
+            {info.program && <div style={s.ipSmall}>使うプログラム: {info.program}</div>}
           </div>
         )}
 
@@ -170,6 +195,7 @@ const s: Record<string, React.CSSProperties> = {
     padding: '16px 18px',
   },
   typeRow: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 6 },
+  codeSelect: { width: '100%', padding: '6px 8px', fontSize: 13 },
   typeBtn: {
     minWidth: 0,
     padding: '6px 4px',

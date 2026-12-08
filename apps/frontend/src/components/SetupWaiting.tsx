@@ -18,6 +18,17 @@ import {
 
 // 観戦画面の待機画面 (対戦の合間・接続待ち)。DisplayMode が場面を決め、ここは中身だけを描く。
 
+/**
+ * 参加アプリの枠で、揃うまで参加者に頼むこと。
+ * 繋ぐのは受付の1回だけ (アドレスと参加コードは配った紙にある) なので、試合の前に枠が揃わないのは
+ * 「アプリを閉じている」か「作戦表に無い場面で、プログラムを選んでいない」かのどちらか
+ */
+// 行の区切りは文の切れ目で決めておく (成り行きで折り返すと「選んでく / ださい」のように割れる)
+const APP_REQUEST: Partial<Record<ClientStatusPayload['state'], string[]>> = {
+  waiting:   ['参加アプリを開いてください'],
+  connected: ['参加アプリで', 'プログラムを選んでください'],
+};
+
 function stateBadgeStyle(state: string): React.CSSProperties {
   switch (state) {
     case 'ready':     return { background: WIN_LIGHT,   color: WIN_BASE };
@@ -68,13 +79,21 @@ export function SetupWaiting({
   // 待機中のプレビューも反転させておかないと、開始した瞬間に向きが変わって見える。
   const flip = doubleMode && currentRound === 1;
 
-  // TCP の枠は、繋がるまで宛先をカードに出す。先攻・後攻 (= ポート) が試合ごとに変わるので、
-  // 観戦画面を見ながら繋いでもらえば、運営が IP とポートを読み上げずに済む。揃ったら消す
+  // 参加者の手元で揃える枠は、揃うまで「だれが・何をするか」をカードに出す。揃ったら消す。
+  // - TCP: 先攻・後攻 (= ポート) が試合ごとに変わるので、宛先を出す。観戦画面を見ながら
+  //   繋いでもらえば、運営が IP とポートを読み上げずに済む
+  // - 参加アプリ: 宛先は出さない (繋ぐのは受付の1回だけで、配った紙にある)。代わりに次にやることを頼む。
+  //   だれに頼むかはすぐ上の名前で分かるので、案内の中で名前を繰り返さない
+  // 参加コードはどちらにも出さない — スクリーンは誰にでも見える
   const localIP = serverStatus?.localIP ?? '';
-  const noteFor = (c: ClientStatusPayload): CardNote | null =>
-    c.type === 'tcp' && c.state === 'waiting' && localIP
-      ? { kind: 'address', host: localIP, port: String(c.port) }
-      : null;
+  const noteFor = (c: ClientStatusPayload): CardNote | null => {
+    if (c.type === 'tcp' && c.state === 'waiting' && localIP) {
+      return { kind: 'address', host: localIP, port: String(c.port) };
+    }
+    const request = c.type === 'app' ? APP_REQUEST[c.state] : undefined;
+    if (request) return { kind: 'request', lines: request };
+    return null;
+  };
 
   // リキャップ (終わったゲーム) と対戦カード (これから始まるゲーム) は文で説明せず、
   // 大小・色の沈み/浮き・枠の有無で読み分けさせる。リキャップは「済んだ記録」なので
@@ -84,7 +103,7 @@ export function SetupWaiting({
   const rightName = clients ? (clients[rightIdx].name || '---') : '---';
   const leftNote  = clients ? noteFor(clients[leftIdx])  : null;
   const rightNote = clients ? noteFor(clients[rightIdx]) : null;
-  // 案内を出す間はカードを広げる (IP が窮屈にならないように)。左右の幅は揃えたままにする —
+  // 案内を出す間はカードを広げる (IP や頼む文が窮屈にならないように)。左右の幅は揃えたままにする —
   // 片方だけ広げると中央のマップがずれる
   const wideCards = !!(leftNote || rightNote);
 
@@ -185,8 +204,10 @@ export function SetupWaiting({
   );
 }
 
-/** 揃うまでカードに出す案内 (TCP の宛先) */
-type CardNote = { kind: 'address'; host: string; port: string };
+/** 揃うまでカードに出す案内。TCP は宛先、参加アプリは次にやること */
+type CardNote =
+  | { kind: 'address'; host: string; port: string }
+  | { kind: 'request'; lines: string[] };
 
 function TeamCard({
   idx, name, client, note, wide = false, large = false,
@@ -210,6 +231,11 @@ function TeamCard({
           <div style={tc.addressTitle}>TCP の接続先</div>
           <div style={{ ...tc.addressHost, color: dark }}>{note.host}</div>
           <div style={tc.addressPort}>ポート <span style={{ ...tc.addressPortNum, color: dark }}>{note.port}</span></div>
+        </div>
+      )}
+      {note?.kind === 'request' && (
+        <div style={{ ...tc.address, borderColor: color }}>
+          {note.lines.map(line => <div key={line} style={tc.requestText}>{line}</div>)}
         </div>
       )}
       {/* 相手の枠だけ案内が出ているときは、同じ大きさの空きを取ってカードの高さを揃える。
@@ -321,6 +347,8 @@ const tc: Record<string, React.CSSProperties> = {
   address: {
     width: 'calc(100% - 32px)', boxSizing: 'border-box',
     display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4,
+    // TCP の宛先 (3行) と参加アプリの頼みごと (1〜2行) とで高さを揃える
+    minHeight: 108,
     padding: '10px 16px 12px', borderRadius: RADIUS_MD,
     border: '2px dashed', background: '#fff',
   },
@@ -328,6 +356,7 @@ const tc: Record<string, React.CSSProperties> = {
   addressHost:    { fontSize: 20, fontWeight: 800, fontFamily: FONT_NUM },
   addressPort:    { fontSize: 12, color: TEXT_SECONDARY },
   addressPortNum: { fontSize: 18, fontWeight: 800, fontFamily: FONT_NUM },
+  requestText:    { fontSize: 14, fontWeight: 600, color: TEXT_PRIMARY, textAlign: 'center' },
 
   // インターミッション中 (金枠フレームの中) だけ使う一段大きいサイズ。
   // リキャップの付箋より確実に大きくして、「こちらが主役」を大きさだけで伝える

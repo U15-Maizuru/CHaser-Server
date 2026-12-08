@@ -7,11 +7,14 @@ import type { ManualClient } from '../clients/ManualClient.js';
 import type { RoomManager } from '../RoomManager.js';
 import { LobbyRouter } from './LobbyRouter.js';
 import { GameMessageDispatch } from './GameMessageDispatch.js';
+import type { ParticipantHub } from '../participant/ParticipantHub.js';
+import { codesMessage, handleCodeMessage } from '../participant/codeMessages.js';
 import {
-  isOperatorRequest, judgeMessage, OPERATOR_ONLY_MESSAGE, serverModeFromEnv,
+  forSpectator, isOperatorRequest, judgeMessage, OPERATOR_ONLY_MESSAGE, serverModeFromEnv,
   type AccessOptions, type ServerMode,
 } from './operatorAccess.js';
 import type { IncomingMessage } from 'node:http';
+import { PARTICIPANT_WS_PATH } from '@u15/ws-types';
 import type {
   ScanInfo,
   WsMessage,
@@ -32,6 +35,7 @@ export class WsServer {
   private readonly roomSockets     = new Map<string, Set<WebSocket>>();
   private readonly lastRoomStatus  = new Map<string, ServerStatusPayload>();
   private readonly roomManualClients = new Map<string, Map<0 | 1, ManualClient>>();
+  private participants: ParticipantHub | null = null;
   private readonly mode: ServerMode;
   /** 運営 PC から繋いだ接続。それ以外は観戦の接続 (operatorAccess.ts) */
   private readonly operators = new WeakSet<WebSocket>();
@@ -43,7 +47,19 @@ export class WsServer {
     this.mode = opts.mode ?? serverModeFromEnv();
     const isOperator = opts.isOperator ?? isOperatorRequest;
     this.httpServer = createServer();
-    this.wss = new WebSocketServer({ server: this.httpServer });
+    // 入口はパスで分ける。参加アプリの入口 (PARTICIPANT_WS_PATH) は ParticipantHub が持ち、
+    // それ以外はすべて観戦・運営の入口。1つの http サーバーに WebSocketServer を2つ server 指定で
+    // 付けると、互いに相手宛ての upgrade を断ってしまうので、noServer にして振り分ける
+    this.wss = new WebSocketServer({ noServer: true });
+    this.httpServer.on('upgrade', (req, socket, head) => {
+      const path = (req.url ?? '/').split('?')[0];
+      if (path === PARTICIPANT_WS_PATH) {
+        if (this.participants) this.participants.handleUpgrade(req, socket, head);
+        else socket.destroy();
+        return;
+      }
+      this.wss.handleUpgrade(req, socket, head, ws => this.wss.emit('connection', ws, req));
+    });
 
     this.wss.on('connection', (ws, req: IncomingMessage) => {
       if (isOperator(req)) this.operators.add(ws);
@@ -59,6 +75,12 @@ export class WsServer {
     this.httpServer.listen(port);
   }
 
+  /** 参加アプリの入口を配線する。参加コードの一覧は変わるたびに運営の画面へ配る */
+  setParticipantHub(hub: ParticipantHub): void {
+    this.participants = hub;
+    hub.on('change', () => this.broadcastToOperators(codesMessage(hub)));
+  }
+
   setRoomManager(rm: RoomManager): void {
     this.rm = rm;
 
@@ -67,6 +89,7 @@ export class WsServer {
       getSocketRoom:     (ws)         => this.socketToRoom.get(ws),
       getLastRoomStatus: (roomId)     => this.lastRoomStatus.get(roomId),
       broadcastAll:      (msg)        => this.broadcastAll(msg),
+      prepare:           (ws, msg)    => this.prepareFor(ws, msg),
       // 再生中のリプレイは、あとから開いた窓にも見せる (観戦画面を開き直しても続きが見える)
       getExtraJoinMessages: (roomId)  => rm.getRoom(roomId)?.manager.replay.joinMessages() ?? [],
     });
@@ -113,9 +136,12 @@ export class WsServer {
   broadcastToRoom(roomId: string, msg: WsMessage): void {
     const sockets = this.roomSockets.get(roomId);
     if (!sockets) return;
-    const json = JSON.stringify(msg);
+    const forOperator = JSON.stringify(msg);
+    let forOthers: string | undefined;
     for (const ws of sockets) {
-      if (ws.readyState === WebSocket.OPEN) ws.send(json);
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      if (this.operators.has(ws)) ws.send(forOperator);
+      else ws.send(forOthers ??= JSON.stringify(forSpectator(msg)));
     }
   }
 
@@ -126,7 +152,20 @@ export class WsServer {
     }
   }
 
+  private broadcastToOperators(msg: WsMessage): void {
+    const json = JSON.stringify(msg);
+    for (const client of this.wss.clients) {
+      if (client.readyState === WebSocket.OPEN && this.operators.has(client)) client.send(json);
+    }
+  }
+
+  /** その接続へ送る形にする。観戦の接続には参加コードを抜いて送る */
+  private prepareFor<M extends WsMessage | LobbyMessage>(ws: WebSocket, msg: M): M {
+    return this.operators.has(ws) ? msg : forSpectator(msg);
+  }
+
   close(): Promise<void> {
+    this.participants?.close();
     for (const client of this.wss.clients) client.terminate();
     return new Promise((resolve, reject) => {
       this.wss.close((err) => {
@@ -174,10 +213,17 @@ export class WsServer {
 
     // 運営の操作かどうかは、どの処理へ渡すかより先に決める (渡し先ごとに確かめると漏れる)
     const verdict = judgeMessage(this.mode, this.operators.has(ws), msg);
+    if (verdict === 'ignore') return;
     if (verdict === 'deny') {
       this.sendError(ws, OPERATOR_ONLY_MESSAGE);
       return;
     }
+
+    if (this.participants && handleCodeMessage(this.participants, msg, {
+      broadcast:    (m) => this.broadcastToOperators(m),
+      reply:        (m) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); },
+      sendError:    (message) => this.sendError(ws, message),
+    })) return;
 
     if (!this.rm || !this.lobbyRouter || !this.gameDispatch) return;
 

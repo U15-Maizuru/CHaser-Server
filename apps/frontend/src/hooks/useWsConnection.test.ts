@@ -32,7 +32,7 @@ const last = () => FakeSocket.all[FakeSocket.all.length - 1]!;
 const types = (s: FakeSocket) => s.sent.map(m => (JSON.parse(m) as { type: string }).type);
 
 const HOOKS: [string, () => { isConnected: boolean }, string[]][] = [
-  ['useGameState', () => useGameState('ws://x', 'r1'), ['join_room']],
+  ['useGameState', () => useGameState('ws://x', 'r1'), ['join_room', 'participant_codes_request']],
   ['useLobby',     () => useLobby('ws://x'),           ['list_rooms']],
 ];
 

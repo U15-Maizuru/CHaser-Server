@@ -78,7 +78,7 @@ describe('SetupWaiting の揃うまでの案内', () => {
       ...s, localIP: '192.168.1.20', currentRound: 0,
       clients: [
         { type: 'tcp', state: 'waiting', name: '', ip: '', port: 2009 },
-        { type: 'process', state: 'waiting', name: '', ip: '', port: 2010 },
+        { type: 'app', state: 'waiting', name: 'たろう', ip: '', port: 2010, appCode: 'SECRET42' },
       ],
     };
   }
@@ -91,7 +91,24 @@ describe('SetupWaiting の揃うまでの案内', () => {
     expect(screen.getByText('TCP の接続先')).toBeInTheDocument();
     expect(screen.getByText('192.168.1.20')).toBeInTheDocument();
     expect(screen.getByText('2009')).toBeInTheDocument();
+  });
+
+  it('参加アプリの枠は宛先も参加コードも出さず、次にやることを頼む', () => {
+    renderWith(waitingStatus());
+    // 名前はカードの見出しに1回だけ (案内の中で繰り返さない)
+    expect(screen.getAllByText(/たろう/)).toHaveLength(1);
+    expect(screen.getByText('参加アプリを開いてください')).toBeInTheDocument();
+    expect(screen.getByText('参加アプリ待ち')).toBeInTheDocument();
     expect(screen.getAllByText('192.168.1.20')).toHaveLength(1); // TCP の枠のぶんだけ
+    expect(document.body.textContent).not.toContain('SECRET42');
+  });
+
+  it('呼び出したがプログラムが選ばれていない間は、選ぶよう頼む', () => {
+    const s = waitingStatus();
+    s.clients[1] = { ...s.clients[1], state: 'connected' };
+    renderWith(s);
+    expect(screen.getByText('プログラムを選んでください')).toBeInTheDocument();
+    expect(screen.getByText('プログラム選択中')).toBeInTheDocument();
   });
 
   it('揃った枠には出さない', () => {
@@ -100,6 +117,7 @@ describe('SetupWaiting の揃うまでの案内', () => {
     s.clients[1] = { ...s.clients[1], state: 'ready' };
     renderWith(s);
     expect(screen.queryByText('TCP の接続先')).toBeNull();
+    expect(screen.queryByText(/さん$/)).toBeNull();
     expect(screen.getAllByText('準備完了')).toHaveLength(2);
   });
 });

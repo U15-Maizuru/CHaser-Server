@@ -15,6 +15,7 @@ interface Props {
   onReset:              () => void;
   onOpenMapLibrary:     () => void;
   onOpenProgramLibrary: () => void;
+  onOpenParticipantCodes: () => void;
   onOpenReplay:         () => void;
   onOpenSettings:       () => void;
   onToggleFullscreen?:  () => void;  // Electron ローカル起動時のみ
@@ -32,7 +33,7 @@ interface Props {
 export function BottomBar({
   isConnected, status,
   onStart, onNextRound, onRepeat, onReset,
-  onOpenMapLibrary, onOpenProgramLibrary, onOpenReplay,
+  onOpenMapLibrary, onOpenProgramLibrary, onOpenParticipantCodes, onOpenReplay,
   onOpenSettings, onToggleFullscreen,
 }: Props) {
   const allReady = status.clients.every(c => c.state === 'ready');
@@ -74,6 +75,9 @@ export function BottomBar({
           <>
             <Button onClick={onOpenMapLibrary}>マップ管理...</Button>
             <Button onClick={onOpenProgramLibrary}>プログラム管理...</Button>
+            <Button onClick={onOpenParticipantCodes} title="参加アプリで繋ぐ参加者に配るコード">
+              参加コード...
+            </Button>
             <ToolbarSep />
             {resetButton}
           </>

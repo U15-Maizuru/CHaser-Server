@@ -161,8 +161,9 @@ export interface RoundResult {
 /**
  * スロットの種類。'demo-careful' / 'demo-bold' は大会の前に見せるデモ対戦用の CPU
  * (慎重派 / 積極派)。'cpu' (隣のアイテム以外はランダムに歩く) とは別物。
+ * 'app' は参加アプリ (参加コードで繋いだ参加者の PC) を呼び出す (`AppConfig`)
  */
-export type ClientType  = 'tcp' | 'cpu' | 'process' | 'manual' | 'demo-careful' | 'demo-bold';
+export type ClientType  = 'tcp' | 'cpu' | 'process' | 'manual' | 'demo-careful' | 'demo-bold' | 'app';
 export type ClientState = 'waiting' | 'connected' | 'ready';
 export type ServerPhase = 'setup' | 'playing' | 'finished';
 
@@ -173,6 +174,10 @@ export interface ClientStatusPayload {
   ip:     string;
   port:   number;
   error?: string;
+  /** 'app' のとき: 呼び出す参加コード */
+  appCode?: string;
+  /** 'app' のとき: 参加アプリが答えた、このゲームで使うプログラムの名前 */
+  program?: string;
 }
 
 export interface ServerStatusPayload {
@@ -281,6 +286,48 @@ export const DEFAULT_DISPLAY_PREFS: Readonly<DisplayPrefs> = {
 };
 
 // --- Commands (Frontend → Backend) ---
+
+/** スロットを 'app' にするときの設定 */
+export interface AppConfig {
+  /** 呼び出す参加アプリの参加コード */
+  code:   string;
+}
+
+/** 参加コード1つ。運営が参加者の名前で発行する */
+export interface ParticipantCodeEntry {
+  code:           string;
+  /** 参加者の名前。参加アプリの画面と、対戦画面のプレイヤー名に出る */
+  name:           string;
+  /** 発行した時刻 */
+  createdAt?:     string;
+}
+
+/** 参加コードの文字数 (区切りのハイフンを除く) */
+export const PARTICIPANT_CODE_LENGTH = 8;
+
+/** 参加コードに使う文字。読み間違えやすい文字 (0/O, 1/I/L) を除いてある */
+export const PARTICIPANT_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+/** 正規化した参加コードとして正しい形か (文字数と使える文字) */
+export function isParticipantCode(code: string): boolean {
+  if (code.length !== PARTICIPANT_CODE_LENGTH) return false;
+  return [...code].every(c => PARTICIPANT_CODE_ALPHABET.includes(c));
+}
+
+/** 入力された参加コードを比べられる形にする (大文字、区切りの空白・ハイフンを除く) */
+export function normalizeParticipantCode(input: string): string {
+  return input.toUpperCase().replace(/[\s-]/g, '');
+}
+
+/** 参加コードの表示用の形 (4文字ずつハイフンで区切る)。入力はどちらの形でも受け付ける */
+export function formatParticipantCode(code: string): string {
+  return code.length === PARTICIPANT_CODE_LENGTH ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
+}
+
+/** 参加コードと、その参加アプリが今繋がっているか */
+export interface ParticipantCodeStatus extends ParticipantCodeEntry {
+  connected: boolean;
+}
 
 /** サーバーで起動するプログラムの種類。'blch' は Blockly CHaser のファイル (中の program.js を動かす) */
 export type ProgramType = 'python' | 'bot' | 'blch';

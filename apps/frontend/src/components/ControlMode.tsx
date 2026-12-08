@@ -13,6 +13,7 @@ import {
   downloadMapFile, deleteMusicFile, deleteSoundFile, fetchCurrentMap, saveMapToLibrary, uploadMusic, uploadSound,
 } from '../lib/api';
 import { openMapEditorWindow, openReplayWindow } from '../lib/appWindows';
+import { participantAddress } from '../lib/participantCodePrint';
 import { Splash } from '../ui';
 import { StartupDialog } from './StartupDialog';
 import { MainWindow } from './MainWindow';
@@ -22,6 +23,7 @@ import { MapEditorDialog } from './MapEditorDialog';
 import { defaultEditableMap, toInlineMapData, type EditableMap } from './mapEditor/editableMap';
 import { MapLibraryDialog } from './MapLibraryDialog';
 import { ProgramLibraryDialog } from './ProgramLibraryDialog';
+import { ParticipantCodesDialog } from './ParticipantCodesDialog';
 
 // コントロール窓。セットアップ (対戦の準備) と対戦中の盤面、フッターの操作、各種ダイアログを持つ。
 
@@ -55,6 +57,7 @@ export function ControlMode({ wsUrl, httpBase, roomId }: { wsUrl: string; httpBa
   const [showMapLibrary,     setShowMapLibrary]     = useState(false);
   const [showMapEditor,      setShowMapEditor]      = useState(false);
   const [showProgramLibrary, setShowProgramLibrary] = useState(false);
+  const [showParticipantCodes, setShowParticipantCodes] = useState(false);
   const [editorSeed,         setEditorSeed]         = useState<EditableMap | null>(null);
 
   // 今出ているマップ (観戦窓の待機画面と同じフックを使う)
@@ -172,6 +175,16 @@ export function ControlMode({ wsUrl, httpBase, roomId }: { wsUrl: string; httpBa
         />
       )}
 
+      {showParticipantCodes && (
+        <ParticipantCodesDialog
+          entries={state.participantCodes}
+          address={participantAddress((serverStatus ?? defaultStatus).localIP, wsUrl)}
+          onIssue={state.issueParticipantCodes}
+          onRevoke={state.revokeParticipantCode}
+          onClose={() => setShowParticipantCodes(false)}
+        />
+      )}
+
       <div style={controlLayout}>
         <div style={controlContent}>
           {phase === 'setup' ? (
@@ -184,6 +197,7 @@ export function ControlMode({ wsUrl, httpBase, roomId }: { wsUrl: string; httpBa
               currentMap={currentMap}
               canEditMap={canEditMap}
               onSetClient={state.setClient}
+              participantCodes={state.participantCodes}
               onDeleteProgram={state.deleteProgram}
               onOpenLibraryManager={() => setShowProgramLibrary(true)}
               onApplyMapEntry={handleApplyMapEntry}
@@ -219,6 +233,7 @@ export function ControlMode({ wsUrl, httpBase, roomId }: { wsUrl: string; httpBa
           onReset={state.requestReset}
           onOpenMapLibrary={() => setShowMapLibrary(true)}
           onOpenProgramLibrary={() => setShowProgramLibrary(true)}
+          onOpenParticipantCodes={() => setShowParticipantCodes(true)}
           onOpenReplay={() => openReplayWindow(roomId)}
           onOpenSettings={() => setShowSettings(true)}
           onToggleFullscreen={window.electronAPI

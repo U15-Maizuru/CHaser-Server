@@ -4,8 +4,11 @@ import { ComClient } from '../clients/ComClient.js';
 import { DemoClient } from '../clients/DemoClient.js';
 import { ProcessClient } from '../clients/ProcessClient.js';
 import { ManualClient } from '../clients/ManualClient.js';
+import { AppClient } from '../participant/AppClient.js';
+import type { ParticipantHub } from '../participant/ParticipantHub.js';
 import type { BaseClient } from '../network/BaseClient.js';
 import type {
+  AppConfig,
   ClientType,
   ClientState,
   ClientStatusPayload,
@@ -33,8 +36,14 @@ interface SlotInfo {
   port:          number;
   tcp:           TcpClient | null;
   processConfig?: ProcessConfig;
+  /** 'app' のときの呼び出し。ゲームごとに作り直す */
+  app:           AppClient | null;
+  appConfig?:    AppConfig;
   error?:        string;
 }
+
+/** 相手がボットとみなすスロットの種類 (内蔵の CPU) */
+const BOT_TYPES: readonly ClientType[] = ['cpu', 'demo-careful', 'demo-bold'];
 
 // Events emitted:
 //   'change'                (スロット状態が変化した — 呼び出し元は emitStatus 相当の処理を行う)
@@ -43,23 +52,34 @@ export class SlotManager extends EventEmitter {
   private slots: [SlotInfo, SlotInfo];
   private timeoutMs = 10_000;
   private pythonCommandOverride: string | undefined;
+  private appHub: ParticipantHub | null = null;
+  /** 今のゲームが試合の何ゲーム目か。参加アプリの呼び出しに載せる */
+  private currentGame: () => 0 | 1 = () => 0;
 
   constructor(ports: [number, number]) {
     super();
     this.slots = [
-      { type: DEFAULT_TYPE, state: 'waiting', name: '', ip: '', port: ports[0], tcp: null },
-      { type: DEFAULT_TYPE, state: 'waiting', name: '', ip: '', port: ports[1], tcp: null },
+      { type: DEFAULT_TYPE, state: 'waiting', name: '', ip: '', port: ports[0], tcp: null, app: null },
+      { type: DEFAULT_TYPE, state: 'waiting', name: '', ip: '', port: ports[1], tcp: null, app: null },
     ];
     void this.startListening(0);
     void this.startListening(1);
   }
 
-  async setClientType(slot: 0 | 1, type: ClientType, processConfig?: ProcessConfig): Promise<void> {
+  /** 参加アプリの入口を配線する。無ければ 'app' のスロットは繋がらない */
+  setAppHub(hub: ParticipantHub, currentGame: () => 0 | 1): void {
+    this.appHub = hub;
+    this.currentGame = currentGame;
+  }
+
+  async setClientType(slot: 0 | 1, type: ClientType, processConfig?: ProcessConfig, appConfig?: AppConfig): Promise<void> {
     const info = this.slots[slot];
     disconnect(info);
     info.type = type;
     // processConfig を持つのは process のときだけ。他の型に移ったら必ず捨てる
     info.processConfig = type === 'process' ? processConfig : undefined;
+    info.appConfig     = type === 'app' ? appConfig : undefined;
+    this.recallAppIfOpponentChanged(slot === 0 ? 1 : 0);
 
     if (markLocalReady(info)) {
       // cpu / manual は接続を待たないのでここで完了。listening も張らない
@@ -85,6 +105,7 @@ export class SlotManager extends EventEmitter {
       disconnect(slot);
       slot.type          = DEFAULT_TYPE;
       slot.processConfig = undefined;
+      slot.appConfig     = undefined;
     }
   }
 
@@ -101,6 +122,8 @@ export class SlotManager extends EventEmitter {
       [this.slots[1].type, this.slots[0].type];
     [this.slots[0].processConfig, this.slots[1].processConfig] =
       [this.slots[1].processConfig, this.slots[0].processConfig];
+    [this.slots[0].appConfig, this.slots[1].appConfig] =
+      [this.slots[1].appConfig, this.slots[0].appConfig];
     console.log(`[SlotManager] slots swapped: slot0=${this.slots[0].type}, slot1=${this.slots[1].type}`);
   }
 
@@ -130,7 +153,10 @@ export class SlotManager extends EventEmitter {
   /** 実行中の接続にも即座に反映する。次に生成するクライアントの既定値としても使う。 */
   setTcpTimeout(ms: number): void {
     this.timeoutMs = ms;
-    for (const slot of this.slots) slot.tcp?.updateTimeout(ms);
+    for (const slot of this.slots) {
+      slot.tcp?.updateTimeout(ms);
+      slot.app?.updateTimeout(ms);
+    }
   }
 
   allReady(): boolean {
@@ -163,6 +189,10 @@ export class SlotManager extends EventEmitter {
         this.emit('manual_client_created', mc);
         return mc;
       }
+      if (slot.type === 'app') {
+        slot.app!.startup();
+        return slot.app!;
+      }
       return slot.tcp!;
     }) as unknown as [BaseClient, BaseClient];
   }
@@ -177,6 +207,8 @@ export class SlotManager extends EventEmitter {
     for (const slot of this.slots) {
       slot.tcp?.close();
       slot.tcp = null;
+      slot.app?.close();
+      slot.app = null;
     }
   }
 
@@ -186,6 +218,10 @@ export class SlotManager extends EventEmitter {
     // cpu / デモCPU / manual は接続を待たない (setClientType でも同じ扱いをする)
     if (markLocalReady(info)) {
       this.emitChange();
+      return;
+    }
+    if (info.type === 'app') {
+      this.callApp(slot);
       return;
     }
     if (info.type !== 'tcp' && info.type !== 'process') return;
@@ -268,6 +304,49 @@ export class SlotManager extends EventEmitter {
     }
   }
 
+  /** 相手が変わると「ボット戦か」が変わるので、向かいの 'app' を呼び出し直す */
+  private recallAppIfOpponentChanged(slot: 0 | 1): void {
+    const info = this.slots[slot];
+    if (info.type !== 'app' || !info.app) return;
+    disconnect(info);
+    this.callApp(slot);
+  }
+
+  /** 参加アプリを呼び出し、使うプログラムの答えが届いたら ready にする */
+  private callApp(slot: 0 | 1): void {
+    const info = this.slots[slot];
+    if (info.app) return;
+    if (!this.appHub || !info.appConfig) {
+      info.state = 'waiting';
+      // 参加者をまだ選んでいないのは、運営が選ぶ途中というだけでエラーではない
+      // (「参加アプリ」に切り替えた直後は必ずこの状態を通る)
+      info.error = this.appHub ? undefined : '参加アプリの入口がありません';
+      this.emitChange();
+      return;
+    }
+    const other = this.slots[slot === 0 ? 1 : 0];
+    const app = new AppClient(this.appHub, info.appConfig.code, {
+      game:  this.currentGame(),
+      side:  slot === 0 ? 'first' : 'second',
+      vsBot: BOT_TYPES.includes(other.type),
+    }, this.timeoutMs);
+    info.app   = app;
+    info.state = 'waiting';
+    info.name  = app.name;
+    info.error = undefined;
+
+    const ifCurrent = (fn: () => void) => {
+      if (info.app !== app) return;
+      fn();
+      this.emitChange();
+    };
+    app.on('connected', () => ifCurrent(() => { info.state = 'connected'; info.ip = app.ip; }));
+    app.on('ready',     () => ifCurrent(() => { info.state = 'ready'; }));
+    app.on('waiting',   () => ifCurrent(() => { info.state = 'waiting'; info.ip = ''; }));
+    app.start();
+    this.emitChange();
+  }
+
   private emitChange(): void {
     this.emit('change');
   }
@@ -277,6 +356,8 @@ export class SlotManager extends EventEmitter {
 function disconnect(info: SlotInfo): void {
   info.tcp?.close();
   info.tcp   = null;
+  info.app?.close();
+  info.app   = null;
   info.state = 'waiting';
   info.name  = '';
   info.ip    = '';
@@ -311,5 +392,7 @@ function toPayload(slot: SlotInfo): ClientStatusPayload {
     ip:    slot.ip,
     port:  slot.port,
     ...(slot.error ? { error: slot.error } : {}),
+    ...(slot.appConfig ? { appCode: slot.appConfig.code } : {}),
+    ...(slot.app?.program ? { program: slot.app.program.name } : {}),
   };
 }
