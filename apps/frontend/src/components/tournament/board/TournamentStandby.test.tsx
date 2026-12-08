@@ -114,7 +114,109 @@ describe('TournamentStandby', () => {
     expect(nameB!.style.fontWeight).toBe('800');
   });
 
-  // トーナメントの同点は confirmResult できない (再試合か審判裁定が要る) が、運営が
+  // 予選リーグの最終試合が終わった瞬間、holdingGroupResult が true になる。
+  // このとき見出しのラベルだけ「予選リーグ 最終結果」に差し替わり、
+  // その試合の勝者・スコアは消えずに出続ける必要がある — カードごと消すと、
+  // 最後の試合だけ結果を見せずに予選リーグ表の画面へ飛んだように見えてしまう (報告されたバグ)
+  it('予選: 最終試合が終わった直後もその試合の勝者・スコアを出し続ける', () => {
+    const matches = [
+      match('G0-M1', 0, 'p1', 'p2', {
+        group: 0, status: 'done', label: '第1節 第1試合', result: done(0, 1),
+      }),
+      match('G0-M2', 0, 'p3', 'p4', {
+        group: 0, status: 'done', label: '第1節 第2試合', result: done(1, 2),
+      }),
+    ];
+    render(
+      <TournamentStandby
+        state={state('group-then-bracket', matches)}
+        displayTitle="U15 大会"
+        groupPhase="groups"
+        holdingGroupResult
+      />,
+    );
+
+    // 見出しは「予選リーグ 最終結果」に差し替わる
+    expect(screen.getByText('予選リーグ 最終結果')).toBeInTheDocument();
+    // それでも confirmedAt が最も新しい試合 (G0-M2: p3 vs p4、winnerSide=1) の
+    // 勝者 D は出続ける
+    expect(screen.getByText('D の勝ち')).toBeInTheDocument();
+    expect(screen.queryByText('第1節 第2試合')).not.toBeInTheDocument();
+  });
+
+  // 運営が観戦画面の表を明示的に選んでいるときは「進行に合わせた」表示ではないので、
+  // 直前の試合の結果は出さない
+  describe('運営が表を選んでいるとき (進行ではないとき)', () => {
+    const groupMatches = [
+      match('G0-M1', 0, 'p1', 'p2', {
+        group: 0, status: 'done', label: '第1節 第1試合', result: done(0, 1),
+      }),
+      match('G0-M2', 0, 'p3', 'p4', {
+        group: 0, status: 'done', label: '第1節 第2試合', result: done(1, 2),
+      }),
+    ];
+    const render_ = (over: Partial<TournamentStatePayload>) => render(
+      <TournamentStandby
+        state={{ ...state('group-then-bracket', groupMatches), ...over }}
+        displayTitle="U15 大会"
+        groupPhase="groups"
+      />,
+    );
+
+    it('進行に合わせているときは、直前の試合の結果を出す (従来どおり)', () => {
+      render_({});
+      expect(screen.getByText('D の勝ち')).toBeInTheDocument();
+    });
+
+    it('予選表を選んでいると、直前の試合の結果を出さない (紹介画面には戻らない)', () => {
+      render_({ displayView: 'groups' });
+      expect(screen.queryByText('D の勝ち')).not.toBeInTheDocument();
+      expect(screen.getByText('まもなく開始します')).toBeInTheDocument();
+      // 試合が済んでいるので、「まだ1試合も確定していない」用の紹介画面ではなく星取表のまま
+      expect(screen.queryByText('4名')).not.toBeInTheDocument();
+    });
+
+    it('決勝表を選んでいても出さない', () => {
+      render_({ displayView: 'bracket' });
+      expect(screen.queryByText('D の勝ち')).not.toBeInTheDocument();
+    });
+
+    it('リーグを指定しているときも出さない', () => {
+      render_({ groupView: 0 });
+      expect(screen.queryByText('D の勝ち')).not.toBeInTheDocument();
+    });
+  });
+
+  // 決勝進出者を確定すると groupPhase が 'groups' → 'bracket' に切り替わる
+  // (holdingGroupResult も false に戻る) が、lastConfirmedMatch はまだ予選の最終試合を
+  // 指したまま — 決勝側はまだ1試合も確定していないため。ここで弾かないと、決勝表に
+  // 切り替わった直後だけ予選の最終試合のカードが居残って見えてしまう (報告されたバグ)
+  it('予選: 決勝進出者を確定して決勝表に切り替わったら、予選最終試合のカードは出さない', () => {
+    const matches = [
+      match('G0-M1', 0, 'p1', 'p2', {
+        group: 0, status: 'done', label: '第1節 第1試合', result: done(0, 1),
+      }),
+      match('G0-M2', 0, 'p3', 'p4', {
+        group: 0, status: 'done', label: '第1節 第2試合', result: done(1, 2),
+      }),
+      match('SF1', 1, 'p1', 'p4'),
+    ];
+    render(
+      <TournamentStandby
+        state={{ ...state('group-then-bracket', matches), qualifiersConfirmed: true }}
+        displayTitle="U15 大会"
+        groupPhase="bracket"
+        holdingGroupResult={false}
+      />,
+    );
+
+    // 決勝の試合はまだ1つも確定していないので、代わりに「まもなく開始します」になる
+    expect(screen.getByText('まもなく開始します')).toBeInTheDocument();
+    expect(screen.queryByText('D の勝ち')).not.toBeInTheDocument();
+    expect(screen.queryByText('第1節 第2試合')).not.toBeInTheDocument();
+  });
+
+  // 決勝トーナメントの同点は confirmResult できない (再試合か審判裁定が要る) が、運営が
   // 「この結果で確定」で認めた (tieAcknowledged) 時点でスコアは観客に見せてよい。
   // armedMatchId はこの試合を指したまま (再試合/裁定はまだ選んでいない) なので、
   // lastConfirmedMatch (confirmedAt 済みだけ) より優先して拾えているかを確かめる

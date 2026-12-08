@@ -2,7 +2,7 @@ import type { ResolvedParticipant, StandingRow, TournamentMatch } from '@u15/ws-
 import { FitArea } from '../../FitArea';
 import { affiliationOf, boardNameOf, ParticipantName } from './ParticipantName';
 import {
-  rowTop, table, td, tdNum, th,
+  AdvanceLegend, cutLine, rowTop, table, tableTitle, td, tdNum, th,
 } from './standingsTable';
 import {
   BG_ROOT, COOL_PALE, FONT_UI, GOLD_BASE, GOLD_LIGHT,
@@ -15,18 +15,45 @@ import {
 // 順位は公式ルールどおり「勝ち点(3-1-0) → 全試合の合計ポイント → 直接対決」で決まる。
 // そこまで並んだ場合は同順位として出す (tied)。
 //
-// 順位表は1位 (優勝者) の行を金色にする。
+// 予選リーグでは**決勝トーナメントへ上がる順位までを強調する** (advanceCount)。
+// 1位だけを金色にすると、観客にも運営にも「あと1つ上がれば通過」の境目が見えない —
+// 予選で本当に知りたいのは優勝者ではなく通過ラインなので、そこに線を引く。
 //
 // **星取表の行・列はエントリー順 (選手番号順) で固定する。** 順位順に並べ替えると
 // 試合が確定するたびに表の行が動き、観客も運営も同じプレイヤーを目で追えなくなる。
 // 順位で並ぶのは下段の順位表だけ。
 
 export interface LeagueTableProps {
-  /** この表に出す試合 (リーグの全試合) */
+  /**
+   * この表に出す試合。予選リーグでは**そのリーグのぶんだけ**渡すこと —
+   * cellOf は対戦相手の組み合わせで試合を引くので、他リーグや決勝トーナメントの
+   * 試合が混ざると同じ顔合わせを拾ってしまう。
+   */
   matches:      TournamentMatch[];
-  /** この表の軸 (エントリー順) */
+  /** この表の軸 (エントリー順)。予選リーグではそのリーグの参加者だけ */
   participants: ResolvedParticipant[];
   standings:    StandingRow[];
+  /** 「Aリーグ」のような見出し。予選リーグが複数あるときに要る */
+  title?:       string;
+  /**
+   * 見出し・星取表・順位表を「囲みの無い3つの塊」として並べて返す。
+   *
+   * 予選リーグを横に並べるとき、リーグごとにプレイヤー数が違うと星取表の高さが変わり、
+   * その下の順位表の位置がリーグ間でずれてしまう。呼び出し側で CSS グリッドの
+   * 行にそろえられるよう、まとめる div を外して個々の塊を直接返す。
+   */
+  gridCells?:   boolean;
+  /**
+   * 決勝トーナメントへ上がる人数 (予選リーグのみ)。順位表の上位この人数までを金色にし、
+   * 直下に通過ラインを引く。0 / 省略時は1位だけを金色にする (単独リーグの優勝者)。
+   */
+  advanceCount?: number;
+  /**
+   * 実際に上がる人。**運営が枠を手で差し替えたときだけ**渡すこと。
+   * 省略すれば順位表の位置 (上位 advanceCount 人) で塗るので、予選の途中でも
+   * 「いまの通過圏」が見える — 差し替えの有無で通過ラインの位置は動かさない。
+   */
+  qualifiedIds?: string[] | null;
   interactive?: boolean;
   onSelect?:    (matchId: string) => void;
   /** 「この試合を準備」で確定した、これから行う試合 */
@@ -40,7 +67,8 @@ export interface LeagueTableProps {
 }
 
 export function LeagueTable({
-  matches, participants, standings,
+  matches, participants, standings, title, gridCells = false,
+  advanceCount = 0, qualifiedIds = null,
   interactive = false, onSelect,
   upcomingMatchId = null, finishedMatchId = null, fit = false, maxScale = 3,
 }: LeagueTableProps) {
@@ -150,6 +178,12 @@ export function LeagueTable({
   );
 
   // ── 順位表 ──
+  /** その行が決勝トーナメントへ上がるか。差し替えが無ければ順位表の「位置」で決める */
+  const advances = (participantId: string, index: number): boolean => {
+    if (advanceCount <= 0) return false;
+    return qualifiedIds ? qualifiedIds.includes(participantId) : index < advanceCount;
+  };
+
   const standingsTable = (
     <div style={standingsWrap}>
       <div style={scroller}>
@@ -167,28 +201,50 @@ export function LeagueTable({
             </tr>
           </thead>
           <tbody>
-            {standings.map(s => (
-              <tr key={s.participantId} style={s.rank === 1 ? rowTop : undefined}>
-                <td style={{ ...td, fontWeight: 700 }}>
-                  {s.rank}{s.tied ? '=' : ''}
-                </td>
-                <td style={{ ...td, textAlign: 'left' }}>{cellName(s.participantId)}</td>
-                <td style={tdNum}>{s.played}</td>
-                <td style={tdNum}>{s.wins}</td>
-                <td style={tdNum}>{s.draws}</td>
-                <td style={tdNum}>{s.losses}</td>
-                <td style={{ ...tdNum, fontWeight: 700 }}>{s.points}</td>
-                <td style={tdNum}>{s.totalPoints}</td>
-              </tr>
-            ))}
+            {standings.map((s, i) => {
+              // 予選リーグは通過圏を、単独リーグは優勝者だけを金色にする
+              const up = advanceCount > 0 ? advances(s.participantId, i) : s.rank === 1;
+              // 通過ラインは位置で引く。最下位の下には引かない (全員通過なら線に意味が無い)
+              const cut = advanceCount > 0
+                && i === advanceCount - 1 && i < standings.length - 1;
+              const cell    = { ...td,    ...(cut ? cutLine : null) };
+              const cellNum = { ...tdNum, ...(cut ? cutLine : null) };
+              return (
+                <tr key={s.participantId} style={up ? rowTop : undefined}>
+                  <td style={{ ...cell, fontWeight: 700 }}>
+                    {s.rank}{s.tied ? '=' : ''}
+                  </td>
+                  <td style={{ ...cell, textAlign: 'left' }}>{cellName(s.participantId)}</td>
+                  <td style={cellNum}>{s.played}</td>
+                  <td style={cellNum}>{s.wins}</td>
+                  <td style={cellNum}>{s.draws}</td>
+                  <td style={cellNum}>{s.losses}</td>
+                  <td style={{ ...cellNum, fontWeight: 700 }}>{s.points}</td>
+                  <td style={cellNum}>{s.totalPoints}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
+      {/* 色だけでは「金色が何なのか」が伝わらないので、言葉でも添える */}
+      {advanceCount > 0 && (
+        <AdvanceLegend count={advanceCount} />
+      )}
     </div>
   );
 
+  const heading = title ? <div style={tableTitle}>{title}</div> : <div />;
+
+  // グリッドの行にそろえる場合は、まとめる div を外して3つの塊をそのまま返す。
+  // 呼び出し側が同じ行に並べることで、星取表の高さが違っても順位表の上端がそろう
+  if (gridCells) {
+    return <>{heading}{crossTable}{standingsTable}</>;
+  }
+
   const body = (
     <div style={wrap}>
+      {title && <div style={tableTitle}>{title}</div>}
       {/* fit のときは2つの表を横に並べる。縦に積むと高さで頭打ちになり、
           横長の画面では拡大できる余地を捨ててしまう */}
       <div style={fit ? tablesRow : tablesColumn}>
@@ -218,7 +274,8 @@ const crossWrap: React.CSSProperties = {
   display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, alignItems: 'flex-start',
 };
 
-// 順位表。crossWrap と同じ組み方にして見え方をそろえる
+// 順位表と、その下の「上位N名が進出」の注記。crossWrap と同じ組み方にして
+// グリッドに並べたときの見え方をそろえる
 const standingsWrap: React.CSSProperties = crossWrap;
 
 const tablesColumn: React.CSSProperties = {

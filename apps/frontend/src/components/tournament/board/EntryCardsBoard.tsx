@@ -5,7 +5,8 @@ import {
   RADIUS_PILL, SHADOW_SM, TEXT_MUTED, TEXT_PRIMARY,
 } from '../../../ui';
 
-// 名前の一覧をカードで見せる盤面。参加者一覧 (ParticipantListScreen) の描画をここに持つ。
+// 名前の一覧をカードで見せる共通の盤面。予選の紹介 (GroupIntroBoard)、参加者一覧、
+// 決勝進出者の一覧 (QualifierListBoard) が同じ見た目で並ぶよう、描画だけをここに持つ。
 //
 // 人数が多いカードは列を増やして縦に伸びすぎないようにする (伸びすぎると fit で縮み、
 // 会場の後ろの席から読めなくなる)。

@@ -2,11 +2,13 @@ import { useMemo } from 'react';
 import type {
   ClientStatusPayload, InlineMapData, RoundResult, ServerStatusPayload, TournamentStatePayload,
 } from '@u15/ws-types';
-import { idxForSide, roundPointsFor, roundWonBy, Winner } from '@u15/ws-types';
+import { hasQualifying, idxForSide, roundPointsFor, roundWonBy, Winner } from '@u15/ws-types';
 import { FitArea } from './FitArea';
 import { slotStateLabel } from '../lib/slotStateLabel';
 import { MapPreview } from './MapPreview';
 import { BracketView } from './tournament/board/BracketView';
+import { QualifyingView } from './tournament/board/QualifyingView';
+import type { QualifyingPhase } from './tournament/board/QualifyingView';
 import { LeagueTable } from './tournament/board/LeagueTable';
 import { armedMatchNames } from '../lib/tournamentResult';
 import {
@@ -48,12 +50,14 @@ function recapScore(rr: RoundResult, side: 0 | 1): string {
 }
 
 export function SetupWaiting({
-  serverStatus, displayTitle, tournament, currentMap, theme,
+  serverStatus, displayTitle, tournament, groupPhase, currentMap, theme,
 }: {
   serverStatus: ServerStatusPayload | null;
   displayTitle: string;
   /** 大会運営中なら、待機中にトーナメント表 / リーグ表を見せる */
   tournament?: TournamentStatePayload | null;
+  /** 予選ありのとき、いま出すもの */
+  groupPhase?: QualifyingPhase;
   /** これから戦うマップ。取得前は null */
   currentMap?: InlineMapData | null;
   theme: string;
@@ -231,7 +235,12 @@ export function SetupWaiting({
           第1ゲームの結果を見せている間は出さない (上の理由) */}
       {tournament && !intermission && (
         <div style={sw.bracket}>
-          {tournament.stage.format === 'league' ? (
+          {hasQualifying(tournament.stage.format) ? (
+            <QualifyingView
+              state={tournament} phase={groupPhase} bracketView={tournament.bracketView}
+              groupView={tournament.groupView}
+            />
+          ) : tournament.stage.format === 'league' ? (
             <LeagueTable
               matches={tournament.matches}
               participants={tournament.participants}
