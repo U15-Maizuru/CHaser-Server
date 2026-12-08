@@ -118,6 +118,23 @@ export type FrontendMessage =
    */
   | { type: 'tournament_set_auto_play';   payload: { enabled: boolean; loop?: boolean; announce?: boolean; tieBreak?: AutoPlayTieBreak } }
   /**
+   * 同時に走らせる試合の数 (レーン数)。1 なら1試合ずつ順に実行する。
+   *
+   * 2 以上にできるのは BOT対戦予選のある大会だけで、増やした副レーンには予選試合しか
+   * 流れない (`canRunInSideLane`)。レーンごとにルームと TCP ポート対を確保するので、
+   * どのレーンも空いているときにしか変更できない
+   */
+  | { type: 'tournament_set_lane_count';  payload: { count: number } }
+  /** 空いているレーンへ、次に実施すべき試合をまとめて配る (並列実行の運営操作) */
+  | { type: 'tournament_arm_next' }
+  /**
+   * 準備済みのレーンをまとめて開始する。
+   *
+   * コントロール窓は主レーンの部屋にしか開かないので、**副レーンの「ゲームスタート」は
+   * 運営パネルからしか押せない。** 並列実行中の開始操作はこれ1つにまとめる
+   */
+  | { type: 'tournament_start_lanes' }
+  /**
    * 準備を取り消して未実施 (ready) に戻す。matchId を省くと準備中のレーンをすべて取り消す。
    *
    * **開始前 (armed) の試合は、部屋のリセットでは取り消せない** — 大会側がリセットで準備を
