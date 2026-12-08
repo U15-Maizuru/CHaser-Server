@@ -67,6 +67,8 @@ export class WsServer {
       getSocketRoom:     (ws)         => this.socketToRoom.get(ws),
       getLastRoomStatus: (roomId)     => this.lastRoomStatus.get(roomId),
       broadcastAll:      (msg)        => this.broadcastAll(msg),
+      // 再生中のリプレイは、あとから開いた窓にも見せる (観戦画面を開き直しても続きが見える)
+      getExtraJoinMessages: (roomId)  => rm.getRoom(roomId)?.manager.replay.joinMessages() ?? [],
     });
 
     this.gameDispatch = new GameMessageDispatch(rm, {
@@ -77,6 +79,10 @@ export class WsServer {
     rm.onRoomStatus = (roomId, payload) => {
       this.lastRoomStatus.set(roomId, payload);
       this.broadcastToRoom(roomId, { type: 'server_status', payload });
+    };
+
+    rm.onRoomReplay = (roomId, msgs) => {
+      for (const msg of msgs) this.broadcastToRoom(roomId, msg);
     };
 
     rm.onRoomSession = (roomId, session, names) => {

@@ -11,6 +11,7 @@ import { handleMapRequest } from './maps.js';
 import { handleLibRequest } from './libs.js';
 import { handleMusicRequest } from './music.js';
 import { handleSoundRequest } from './sounds.js';
+import { handleReplayRequest } from './replays.js';
 import { FRONTEND_DIST, serveStatic } from './static.js';
 import {
   allowsHttp, isOperatorRequest, OPERATOR_ONLY_MESSAGE, serverModeFromEnv, type AccessOptions,
@@ -65,6 +66,7 @@ export function handleHttpRequest(
   if (handleLibRequest(req, res, url))              return;
   if (handleMusicRequest(req, res, url))            return;
   if (handleSoundRequest(req, res, url))            return;
+  if (handleReplayRequest(req, res, url))           return;
 
   // 本番: フロントエンド静的ファイル配信 (SPA フォールバック付き)
   if (FRONTEND_DIST && req.method === 'GET') {
