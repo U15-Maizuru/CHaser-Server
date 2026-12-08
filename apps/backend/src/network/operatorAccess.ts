@@ -75,7 +75,7 @@ export function allowsHttp(mode: ServerMode, operator: boolean, method: string |
   if (operator || method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
   if (mode === 'local') return false;
   // web モード: マップはただのデータなので、部屋の利用者も足せる。それ以外の書き換え
-  // (プログラム・ライブラリ・音源・リプレイ) は、サーバーでコードが動くか、
+  // (プログラム・ライブラリ・大会の読み込み・音源・リプレイ) は、サーバーでコードが動くか、
   // ほかの部屋とも共有するサーバー全体の持ち物なので、運営 PC だけ
   return pathname === '/api/maps' || pathname.startsWith('/api/maps/');
 }

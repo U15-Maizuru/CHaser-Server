@@ -7,6 +7,8 @@ import type { ManualClient } from '../clients/ManualClient.js';
 import type { RoomManager } from '../RoomManager.js';
 import { LobbyRouter } from './LobbyRouter.js';
 import { GameMessageDispatch } from './GameMessageDispatch.js';
+import { TournamentMessageDispatch } from './TournamentMessageDispatch.js';
+import type { TournamentOrchestrator } from '../tournament/TournamentOrchestrator.js';
 import type { ParticipantHub } from '../participant/ParticipantHub.js';
 import { codesMessage, handleCodeMessage } from '../participant/codeMessages.js';
 import {
@@ -28,6 +30,8 @@ export class WsServer {
   readonly httpServer: HttpServer;
 
   private rm: RoomManager | null = null;
+  /** join_room 時に追加で流すメッセージの提供元 (大会運営などが登録する) */
+  getExtraJoinMessages?: (roomId: string) => WsMessage[];
   private lobbyRouter:   LobbyRouter          | null = null;
   private gameDispatch:  GameMessageDispatch  | null = null;
 
@@ -35,6 +39,7 @@ export class WsServer {
   private readonly roomSockets     = new Map<string, Set<WebSocket>>();
   private readonly lastRoomStatus  = new Map<string, ServerStatusPayload>();
   private readonly roomManualClients = new Map<string, Map<0 | 1, ManualClient>>();
+  private tournament: TournamentOrchestrator | null = null;
   private participants: ParticipantHub | null = null;
   private readonly mode: ServerMode;
   /** 運営 PC から繋いだ接続。それ以外は観戦の接続 (operatorAccess.ts) */
@@ -75,6 +80,12 @@ export class WsServer {
     this.httpServer.listen(port);
   }
 
+  /** 大会運営を配線する (setRoomManager との順序は問わない) */
+  setTournament(t: TournamentOrchestrator): void {
+    this.tournament = t;
+    this.getExtraJoinMessages = (roomId) => t.joinMessagesFor(roomId);
+  }
+
   /** 参加アプリの入口を配線する。参加コードの一覧は変わるたびに運営の画面へ配る */
   setParticipantHub(hub: ParticipantHub): void {
     this.participants = hub;
@@ -91,12 +102,22 @@ export class WsServer {
       broadcastAll:      (msg)        => this.broadcastAll(msg),
       prepare:           (ws, msg)    => this.prepareFor(ws, msg),
       // 再生中のリプレイは、あとから開いた窓にも見せる (観戦画面を開き直しても続きが見える)
-      getExtraJoinMessages: (roomId)  => rm.getRoom(roomId)?.manager.replay.joinMessages() ?? [],
+      getExtraJoinMessages: (roomId)  => [
+        ...(this.getExtraJoinMessages?.(roomId) ?? []),
+        ...(rm.getRoom(roomId)?.manager.replay.joinMessages() ?? []),
+      ],
     });
 
     this.gameDispatch = new GameMessageDispatch(rm, {
       getRoomManualClients: (roomId) => this.roomManualClients.get(roomId),
       sendError:            (ws, message) => this.sendError(ws, message),
+      // 大会運営は遅延して引く。ここでスナップショットすると setTournament を
+      // あとから呼んだ場合に大会メッセージが無言で無視される
+      tournament: new TournamentMessageDispatch({
+        sendError:     (ws, message) => this.sendError(ws, message),
+        getTournament: () => this.tournament,
+      }),
+      beforeOperatorReset: (roomId) => this.tournament?.cancelArmedInRoom(roomId),
     });
 
     rm.onRoomStatus = (roomId, payload) => {
@@ -123,6 +144,7 @@ export class WsServer {
     };
 
     rm.onRoomDestroyed = (roomId) => {
+      this.tournament?.handleRoomDestroyed(roomId);
       this.lastRoomStatus.delete(roomId);
       this.roomManualClients.delete(roomId);
       const sockets = this.roomSockets.get(roomId);

@@ -7,6 +7,7 @@ export interface ElectronAPI {
   openPythonExe:   () => Promise<string | null>;
   toggleDisplayFullscreen: () => Promise<boolean>;
   openManualWindow:        (slot: 0 | 1) => Promise<void>;
+  openTournamentWindow:    () => Promise<void>;
   openReplayWindow:        () => Promise<void>;
   /** mapId 指定でそのライブラリマップを下敷きに、null なら白紙から編集する */
   openMapEditorWindow:     (mapId: string | null) => Promise<void>;

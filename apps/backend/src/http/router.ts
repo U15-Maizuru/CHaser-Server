@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { type IncomingMessage, type ServerResponse } from 'node:http';
 import { json } from '../network/httpUtil.js';
+import { handleTournamentRequest, type TournamentRouteDeps } from '../tournament/httpRoutes.js';
 import type { RoomManager } from '../RoomManager.js';
 import { ensureCatalogDir } from '../programCatalog.js';
 import { ensureMapCatalogDir, seedDefaultMapLibrary } from '../mapCatalog.js';
@@ -20,7 +21,7 @@ import {
 // HTTP のルーティング。実体の処理はリソースごとのモジュールにあり、ここは
 // 「どのモジュールに渡すか」だけを決める。
 //
-// 各ハンドラは処理したら true を返す。
+// 各ハンドラは処理したら true を返す (大会運営の httpRoutes と同じ約束)。
 // 素の if 連鎖だった頃はルートを足すたびにこのファイルが伸び、ゲームドメインの処理
 // (ランダムマップ生成) まで紛れ込んでいた。
 
@@ -38,6 +39,7 @@ export function handleHttpRequest(
   req: IncomingMessage,
   res: ServerResponse,
   rm?: RoomManager,
+  tournamentDeps?: TournamentRouteDeps,
   access: AccessOptions = {},
 ): void {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -58,6 +60,9 @@ export function handleHttpRequest(
     json(res, 403, { error: OPERATOR_ONLY_MESSAGE });
     return;
   }
+
+  // /api/tournament/* は大会運営モジュールへ委譲する
+  if (handleTournamentRequest(req, res, url, { boundRoomOf: () => null, ...tournamentDeps, operator })) return;
 
   if (handleDefaultRoomRequest(req, res, url, rm))  return;
   if (handleDisplayPrefsRequest(req, res, url, rm)) return;

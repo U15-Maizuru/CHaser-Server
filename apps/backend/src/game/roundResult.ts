@@ -3,7 +3,7 @@ import type { RoundResult } from '@u15/ws-types';
 import type { GameStatus } from './types.js';
 
 /**
- * 1ゲームの結果から RoundResult (フロントエンドが読む形) を組み立てる。
+ * 1ゲームの結果から RoundResult (フロントエンドと大会運営が読む形) を組み立てる。
  * ボーナスの計算そのものは競技ルールなので ws-types の calculateBonusBreakdown が持つ。
  */
 export function buildRoundResult(
