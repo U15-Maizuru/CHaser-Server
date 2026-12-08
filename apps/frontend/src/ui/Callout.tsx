@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react';
 import {
-  BORDER_COLOR, GOLD_BASE, HOT_COLOR, RADIUS_SM, TEXT_SECONDARY, TURN_PALE,
+  BORDER_COLOR, GOLD_BASE, HOT_COLOR, RADIUS_SM, TEXT_MUTED, TEXT_SECONDARY, TURN_PALE,
   WARN_PALE, WARN_TEXT,
 } from './tokens';
 
@@ -40,9 +40,17 @@ export function Callout({
   );
 }
 
+/** 中身が無いことを伝える置き場所。空白のまま放置しないための受け皿 */
+export function EmptyState({ style, children }: { style?: CSSProperties; children: ReactNode }) {
+  return <div style={{ ...s.empty, ...style }}>{children}</div>;
+}
+
 const s: Record<string, CSSProperties> = {
   base: {
     borderRadius: RADIUS_SM, padding: '8px 12px',
     fontSize: 11, lineHeight: 1.6, overflowWrap: 'anywhere',
+  },
+  empty: {
+    padding: 14, textAlign: 'center', color: TEXT_MUTED, fontSize: 12,
   },
 };
