@@ -37,7 +37,7 @@ describe('SetupWaiting の第1ゲームリキャップ', () => {
     const serverStatus = status([round(Winner.COOL, [10, 5])]);
     render(
       <SetupWaiting
-        serverStatus={serverStatus} displayTitle="U15 大会" theme="light"
+        serverStatus={serverStatus} displayTitle="U15 大会" theme="light" soloScoringMode="maizuru"
       />,
     );
 
@@ -52,7 +52,7 @@ describe('SetupWaiting の第1ゲームリキャップ', () => {
     const serverStatus = status([round(Winner.DRAW, [8, 8])]);
     render(
       <SetupWaiting
-        serverStatus={serverStatus} displayTitle="U15 大会" theme="light"
+        serverStatus={serverStatus} displayTitle="U15 大会" theme="light" soloScoringMode="maizuru"
       />,
     );
 
@@ -64,7 +64,7 @@ describe('SetupWaiting の第1ゲームリキャップ', () => {
     const serverStatus = status([]);
     render(
       <SetupWaiting
-        serverStatus={serverStatus} displayTitle="U15 大会" theme="light"
+        serverStatus={serverStatus} displayTitle="U15 大会" theme="light" soloScoringMode="maizuru"
       />,
     );
 
@@ -84,7 +84,7 @@ describe('SetupWaiting の揃うまでの案内', () => {
     };
   }
   const renderWith = (s: ServerStatusPayload) => render(
-    <SetupWaiting serverStatus={s} displayTitle="U15 大会" theme="light" />,
+    <SetupWaiting serverStatus={s} displayTitle="U15 大会" theme="light" soloScoringMode="maizuru" />,
   );
 
   it('TCP の枠は、繋がるまで IP とポートを出す', () => {

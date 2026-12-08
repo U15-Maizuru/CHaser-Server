@@ -1,4 +1,4 @@
-import { VEIL_ALPHA_MAX, VEIL_ALPHA_MIN, type DisplayPrefs } from '@u15/ws-types';
+import { VEIL_ALPHA_MAX, VEIL_ALPHA_MIN, type DisplayPrefs, type SoloScoringMode } from '@u15/ws-types';
 import { Checkbox, Select, TextInput } from '../../ui';
 import { Row, s } from './layout';
 
@@ -47,6 +47,18 @@ export function DisplayTab({ displayPrefs, darkMode, onSetDisplayPrefs, onSetDar
           <span style={s.hint}>
             {darkMode ? '明るい会場ほど濃くします。' : 'ダークモード ON 時の暗さです。'}
           </span>
+        </Row>
+        <Row label="スコアの表示モード">
+          <Select
+            value={displayPrefs.scoreDisplayMode}
+            onChange={e => onSetDisplayPrefs({ scoreDisplayMode: e.target.value as SoloScoringMode })}
+          >
+            <option value="maizuru">標準 (舞鶴大会)</option>
+            <option value="koryu">交流大会 (決勝)</option>
+            <option value="koryu-bot">交流大会 (BOT対戦)</option>
+          </Select>
+          {/* 選択欄の横に並べると、狭い列で1字ずつ折り返して読めない。行を分ける */}
+          <span style={{ ...s.hint, display: 'block', marginTop: 4 }}>大会運営中は大会側のルールセットが優先されます。</span>
         </Row>
       </tbody>
     </table>

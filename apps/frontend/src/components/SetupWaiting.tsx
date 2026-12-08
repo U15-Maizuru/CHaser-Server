@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
 import type {
-  ClientStatusPayload, InlineMapData, RoundResult, ServerStatusPayload, TournamentStatePayload,
+  ClientStatusPayload, InlineMapData, RoundResult, ServerStatusPayload, SoloScoringMode, TournamentStatePayload,
 } from '@u15/ws-types';
-import { hasQualifying, idxForSide, roundPointsFor, roundWonBy, Winner } from '@u15/ws-types';
+import { hasQualifying, idxForSide, roundWonBy, Winner } from '@u15/ws-types';
 import { FitArea } from './FitArea';
 import { slotStateLabel } from '../lib/slotStateLabel';
 import { MapPreview } from './MapPreview';
@@ -11,6 +11,7 @@ import { QualifyingView } from './tournament/board/QualifyingView';
 import type { QualifyingPhase } from './tournament/board/QualifyingView';
 import { LeagueTable } from './tournament/board/LeagueTable';
 import { armedMatchNames } from '../lib/tournamentResult';
+import { roundDisplayScore, scoringContextOf, type ScoringContext } from '../lib/koryuDisplay';
 import {
   BG_ROOT,
   TURN_BASE, TURN_LIGHT, TURN_PALE,
@@ -44,13 +45,14 @@ function stateBadgeStyle(state: string): React.CSSProperties {
 }
 
 
-/** 第1ゲームのリキャップに出す得点の文字列 */
-function recapScore(rr: RoundResult, side: 0 | 1): string {
-  return `${roundPointsFor(rr, side)}pt`;
+/** 第1ゲームのリキャップに出す得点の文字列。舞鶴大会は pt 表示、交流大会は素の数値 */
+function recapScore(rr: RoundResult, side: 0 | 1, ctx: ScoringContext): string {
+  const value = roundDisplayScore(rr, side, ctx);
+  return ctx.ruleSet === 'koryu' ? `${value}` : `${value}pt`;
 }
 
 export function SetupWaiting({
-  serverStatus, displayTitle, tournament, groupPhase, currentMap, theme,
+  serverStatus, displayTitle, tournament, groupPhase, currentMap, theme, soloScoringMode,
 }: {
   serverStatus: ServerStatusPayload | null;
   displayTitle: string;
@@ -61,11 +63,14 @@ export function SetupWaiting({
   /** これから戦うマップ。取得前は null */
   currentMap?: InlineMapData | null;
   theme: string;
+  /** 大会に紐付かないとき (tournament が null) に使う得点表示モード */
+  soloScoringMode: SoloScoringMode;
 }) {
   const clients      = serverStatus?.clients;
   const doubleMode   = serverStatus?.doubleMode ?? false;
   const currentRound = serverStatus?.currentRound ?? 0;
   const roundResults = serverStatus?.roundResults ?? [];
+  const scoring      = scoringContextOf(tournament, soloScoringMode);
 
   // 2ゲーム制の第1ゲームと第2ゲームの間 (プログラム再接続待ち)。この間 snapshot は破棄されるが
   // roundResults は ServerStatusPayload に残るので、ここから第1ゲームの結果を再構成できる。
@@ -182,11 +187,11 @@ export function SetupWaiting({
               {recapDisplayNames![idxForSide(0, intermission.round)]}
             </span>
             <span style={{ ...sw.recapScore, ...winLoseTextStyle(gameWinnerSide, 0) }}>
-              {recapScore(intermission, 0)}
+              {recapScore(intermission, 0, scoring)}
             </span>
             <span style={sw.recapDash}>—</span>
             <span style={{ ...sw.recapScore, ...winLoseTextStyle(gameWinnerSide, 1) }}>
-              {recapScore(intermission, 1)}
+              {recapScore(intermission, 1, scoring)}
             </span>
             <span style={{ ...sw.recapName, ...winLoseTextStyle(gameWinnerSide, 1) }}>
               {recapDisplayNames![idxForSide(1, intermission.round)]}

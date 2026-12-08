@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ClientStatusPayload, InlineMapData, MapCatalogEntry, SoundKey } from '@u15/ws-types';
 import { DEFAULT_DISPLAY_PREFS, MapObject, NO_ANNOUNCEMENT } from '@u15/ws-types';
 import { useGameState } from '../hooks/useGameState';
@@ -14,6 +14,7 @@ import {
   downloadMapFile, deleteMusicFile, deleteSoundFile, fetchCurrentMap, saveMapToLibrary, uploadMusic, uploadSound,
 } from '../lib/api';
 import { openMapEditorWindow, openReplayWindow, openTournamentWindow } from '../lib/appWindows';
+import { scoringContextOf } from '../lib/koryuDisplay';
 import { participantAddress } from '../lib/participantCodePrint';
 import { Splash } from '../ui';
 import { StartupDialog } from './StartupDialog';
@@ -72,11 +73,19 @@ export function ControlMode({ wsUrl, httpBase, roomId }: { wsUrl: string; httpBa
 
   // 大会運営パネルで試合結果を確定すると、tournamentState は armedMatchId=null へ
   // 即座に更新される (DisplayMode.tsx のコメント参照)。コントロール窓には暗転が無く
-  // MainWindow を出し続けるので、対策なしだと確定した瞬間に選手名が大会登録名から
-  // プログラム自己申告名に切り替わって見えてしまう。setup 中
+  // MainWindow を出し続けるので、対策なしだと確定した瞬間にサイドパネルの合計得点が
+  // BOT予選の得点式から決勝の獲得アイテム数式に切り替わって見えてしまう。setup 中
   // (次の試合の準備中) だけ tournamentState を追いかけ、対戦が始まったら (phase が
   // setup を離れたら) 結果確定を挟んでも次の setup に戻るまでその値を凍結する
   const tournamentForMatch = useFrozenTournamentState(state.tournamentState, phase === 'setup');
+
+  // ターンごとに再レンダーされる MainWindow に渡す値なので、tournamentState/scoreDisplayMode
+  // が変わらない限り armedMatchOf の再探索をしないよう memo する (MainWindow 側の
+  // armedMatchNames と同じ方針)
+  const scoring = useMemo(
+    () => scoringContextOf(tournamentForMatch, displayPrefs.scoreDisplayMode),
+    [tournamentForMatch, displayPrefs.scoreDisplayMode],
+  );
 
   // 2ゲーム制/リピート/デモはサーバーが真実を持つ状態 (ServerStatusPayload) なので、
   // クライアントにキャッシュを持たず、そのまま表示してそのまま送る。ローカルに下書きを
@@ -229,6 +238,7 @@ export function ControlMode({ wsUrl, httpBase, roomId }: { wsUrl: string; httpBa
               variant="control"
               countdown={countdown}
               displayTitle={displayPrefs.displayTitle}
+              scoring={scoring}
               tournament={tournamentForMatch}
             />
           )}
