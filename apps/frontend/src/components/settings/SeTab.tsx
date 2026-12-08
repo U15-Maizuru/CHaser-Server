@@ -18,6 +18,7 @@ const SOUND_KEY_LABELS: Record<SoundKey, string> = {
   'end-score':     '得点で決着',
   'end-decisive':  '追い詰めての決着',
   'end-blunder':   '自滅による決着',
+  'award-fanfare': '表彰画面',
 };
 
 export interface SeTabProps {

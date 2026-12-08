@@ -51,6 +51,7 @@ function input(over: Partial<GamePhaseSoundInput> = {}): GamePhaseSoundInput {
     gameEnd:      null,
     turnInfo:     null,
     countdown:    null,
+    awarding:     false,
     muted:        false,
     enabled:      true,
     ...over,
@@ -93,7 +94,7 @@ describe('useGamePhaseSound', () => {
 
     rerender(input({
       serverStatus: status('playing'), turnInfo: turnStart(100, 0),
-      countdown: 3, enabled: false,
+      countdown: 3, awarding: true, enabled: false,
     }));
     expect(playMock).not.toHaveBeenCalled();
   });
@@ -173,5 +174,15 @@ describe('useGamePhaseSound', () => {
     // 表示が消えた (null) ときは鳴らさない
     rerender(input({ countdown: null }));
     expect(countOf('countdown')).toBe(3);
+  });
+
+  it('表彰画面に入った瞬間だけ award-fanfare を鳴らす', () => {
+    const { rerender } = render(input());
+
+    rerender(input({ awarding: true }));
+    expect(countOf('award-fanfare')).toBe(1);
+
+    rerender(input({ awarding: true }));
+    expect(countOf('award-fanfare')).toBe(1);
   });
 });

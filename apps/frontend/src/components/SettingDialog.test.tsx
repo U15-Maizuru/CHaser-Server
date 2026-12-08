@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { DEFAULT_DISPLAY_PREFS, type DisplayPrefs } from '@u15/ws-types';
+import { BGM_SAME_AS_WAIT, DEFAULT_DISPLAY_PREFS, type DisplayPrefs } from '@u15/ws-types';
 import { SettingDialog } from './SettingDialog';
 
 // BGM / SE タブの操作 (試聴・追加/差し替え・削除/元に戻す) の検証。
@@ -73,6 +73,15 @@ describe('SettingDialog — BGM タブ', () => {
     expect(FakeAudio.instances[0]!.paused).toBe(true);
   });
 
+  it('対戦表の BGM が「接続待ちと同じ」なら、試聴は接続待ちの曲を鳴らす', async () => {
+    renderDialog({ bgmTrackWait: 'bgm-b.mp3', bgmTrackStandby: BGM_SAME_AS_WAIT });
+    fireEvent.click(screen.getByText('BGM'));
+    await screen.findAllByText('bgm-b.mp3');
+
+    fireEvent.click(screen.getByLabelText('対戦表の BGMを試聴する'));
+    expect(played).toEqual([`${HTTP}/api/music/bgm-b.mp3`]);
+  });
+
   it('同時に鳴らすのは1つだけ (別の行を押すと前の音は止まる)', async () => {
     renderDialog({ bgmTrack0: 'bgm-a.mp3', bgmTrackResult: 'bgm-b.mp3' });
     fireEvent.click(screen.getByText('BGM'));
@@ -112,10 +121,10 @@ describe('SettingDialog — BGM タブ', () => {
     await screen.findAllByText('bgm-b.mp3');
 
     expect(screen.getByLabelText('接続待ちの BGMをループする')).not.toBeChecked();
-    expect(screen.getByLabelText('ゲーム終了の BGMをループする')).toBeChecked();
-    fireEvent.click(screen.getByLabelText('ゲーム終了の BGMをループする'));
+    expect(screen.getByLabelText('表彰の BGMをループする')).toBeChecked();
+    fireEvent.click(screen.getByLabelText('表彰の BGMをループする'));
     expect(props.onSetDisplayPrefs).toHaveBeenCalledWith({
-      trackLoops: { bgmTrackWait: false, bgmTrackResult: false },
+      trackLoops: { bgmTrackWait: false, bgmTrackAward: false },
     });
   });
 
@@ -146,6 +155,18 @@ describe('SettingDialog — BGM タブ', () => {
     fireEvent.change(screen.getByLabelText('対戦中の BGM (1ゲーム目)の音量'), { target: { value: '1' } });
     expect(props.onSetDisplayPrefs).toHaveBeenCalledWith({ trackVolumes: { bgmTrack0: 1 } });
     expect(FakeAudio.instances[0]!.volume).toBeCloseTo(0.5);   // 全体 0.5 × 個別 1
+  });
+
+  it('対戦表の BGM が「接続待ちと同じ」なら音量は接続待ちのもので、動かせない', async () => {
+    renderDialog({
+      bgmTrackWait: 'bgm-a.mp3', bgmTrackStandby: BGM_SAME_AS_WAIT, trackVolumes: { bgmTrackWait: 0.4 },
+    });
+    fireEvent.click(screen.getByText('BGM'));
+    await screen.findAllByText('bgm-b.mp3');
+
+    const slider = screen.getByLabelText('対戦表の BGMの音量') as HTMLInputElement;
+    expect(slider).toBeDisabled();
+    expect(slider.value).toBe('0.4');
   });
 
   it('BGM 全体の音量を変えられる', async () => {

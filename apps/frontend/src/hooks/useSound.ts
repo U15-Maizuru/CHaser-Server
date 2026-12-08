@@ -16,6 +16,7 @@ const BUNDLED: Record<SoundKey, string> = {
   'end-score':     new URL('../assets/Sound/end-score.wav',     import.meta.url).href,
   'end-decisive':  new URL('../assets/Sound/end-decisive.wav',  import.meta.url).href,
   'end-blunder':   new URL('../assets/Sound/end-blunder.wav',   import.meta.url).href,
+  'award-fanfare': new URL('../assets/Sound/award-fanfare.wav', import.meta.url).href,
 };
 
 /** 同梱の音の URL。設定ダイアログの試聴が使う */
