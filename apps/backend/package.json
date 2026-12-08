@@ -3,14 +3,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc && node -e \"require('fs').mkdirSync('dist',{recursive:true})\" && esbuild src/index.ts --bundle --platform=node --format=esm --outfile=dist/index.js --external:node:* --banner:js=\"import{createRequire as __u15CreateRequire}from 'node:module';const require=__u15CreateRequire(import.meta.url);\" && node -e \"require('fs').copyFileSync('package.dist.json','dist/package.json')\" && node scripts/copy-assets.mjs",
+    "build": "tsc && node -e \"require('fs').mkdirSync('dist',{recursive:true})\" && esbuild src/index.ts --bundle --platform=node --format=esm --outfile=dist/index.js --external:node:* --banner:js=\"import{createRequire as __u15CreateRequire}from 'node:module';const require=__u15CreateRequire(import.meta.url);\" && node -e \"require('fs').copyFileSync('package.dist.json','dist/package.json')\" && node scripts/copy-assets.mjs && node scripts/bundle-js-runner.mjs",
     "dev": "tsx src/index.ts",
     "test": "vitest run"
   },
   "dependencies": {
     "@u15/ws-types": "workspace:*",
     "busboy": "^1.6.0",
+    "fflate": "0.8.2",
     "iconv-lite": "^0.6.3",
+    "js-interpreter": "6.0.2",
     "ws": "^8.18.0"
   },
   "devDependencies": {
