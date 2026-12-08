@@ -103,7 +103,8 @@ export function roundPointsFor(rr: RoundResult, side: 0 | 1): number {
   return rr.scores[idx] * ITEM_POINT + rr.strikeBonus[idx] + rr.sweepBonus[idx];
 }
 
-// 合計ポイントの3成分。順位表に内訳を出すために、side → team-index の引き直しを再実装せずに済ませる。
+// 合計ポイントの3成分。同点の順位を内訳で割る必要がある場面 (BOT対戦予選の
+// 「合計 → 一撃 → アイテム」) のために、side → team-index の引き直しを再実装せずに済ませる。
 
 /** 1ゲーム分のアイテムポイント (獲得アイテム数 × ITEM_POINT) */
 export function roundItemPointsFor(rr: RoundResult, side: 0 | 1): number {
@@ -141,6 +142,9 @@ export interface SetResult {
 
 /**
  * wins/draws を集計し、①勝利数→②合計ポイントの順で試合全体の勝者を決める。
+ * totals が何のポイントか (舞鶴大会の合計ポイント / 交流大会の得点) は呼び出し側に委ねる —
+ * koryuScoring.ts の computeKoryuBotSetResult/computeKoryuMatchSetResult も
+ * これを呼ぶ (勝敗数の集計と①②の判定順は両ルールセットで共通のロジックのため)。
  *
  * 試合勝者を示す表示 (サイドパネルの総合欄の 🏆 など) が別々に計算して食い違わないよう、
  * 判定はこの関数に一本化する。

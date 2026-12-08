@@ -1,11 +1,12 @@
 // Shared WebSocket protocol types used by both backend and frontend.
 // Do NOT duplicate these in apps/backend or apps/frontend.
 //
-// このファイルは re-export の集約点。実体は下記の12ファイルにあり、依存は一方向:
+// このファイルは re-export の集約点。実体は下記の13ファイルにあり、依存は一方向:
 //
 //   protocol.ts        … 基本型・enum (依存なし)
 //   board.ts           … 盤面の純関数 (点対称・数える) (→ protocol)
 //   scoring.ts         … 競技ルール (舞鶴大会) の得点/勝敗の純関数 (→ protocol)
+//   koryuScoring.ts    … 競技ルール (交流大会) の得点/勝敗の純関数 (→ protocol, scoring)
 //   tournamentDefinition.ts … 大会の定義 (tournament.json) の型 (→ protocol)
 //   tournamentPairing.ts    … 組み合わせの配置の純関数 (依存なし)
 //   tournamentMatch.ts      … 試合グラフの型 (→ protocol, scoring, tournamentDefinition, tournamentPairing)
@@ -22,6 +23,7 @@
 export * from './protocol.js';
 export * from './board.js';
 export * from './scoring.js';
+export * from './koryuScoring.js';
 export * from './tournamentDefinition.js';
 export * from './tournamentPairing.js';
 export * from './tournamentMatch.js';
