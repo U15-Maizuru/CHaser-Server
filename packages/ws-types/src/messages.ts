@@ -2,12 +2,14 @@
 // protocol.ts / replay.ts の型を参照するので、依存の順は protocol → replay → messages。
 
 import type {
+  AppConfig,
   ClientType,
   DisplayPrefs,
   GameEndPayload,
   GameStateSnapshot,
   InlineMapData,
   MapParams,
+  ParticipantCodeStatus,
   RoomSummary,
   ScoreData,
   ServerStatusPayload,
@@ -20,7 +22,13 @@ import type { ReplaySpeed, ReplayStatePayload } from './replay.js';
 export type FrontendMessage =
   // process のプログラムはライブラリの ID で指す。起動の中身 (実行ファイル・パス) はサーバーが
   // ライブラリから組み立て、画面からは受け取らない
-  | { type: 'set_client';        payload: { slot: 0 | 1; clientType: ClientType; catalogId?: string } }
+  | { type: 'set_client';        payload: { slot: 0 | 1; clientType: ClientType; catalogId?: string; appConfig?: AppConfig } }
+  // --- 参加コード (参加アプリで繋ぐ参加者の本人確認)。運営 PC の画面だけが扱い、結果は participant_codes で運営の画面に配る ---
+  | { type: 'participant_codes_request' }
+  /** 名前ごとに1つ発行する */
+  | { type: 'participant_codes_issue';    payload: { names: string[] } }
+  /** コードを取り消す。繋がっていれば切断する */
+  | { type: 'participant_codes_revoke';   payload: { code: string } }
   | { type: 'delete_program';    payload: { slot: 0 | 1 } }
   | { type: 'request_start' }
   | { type: 'request_reset' }
@@ -74,6 +82,7 @@ export type WsMessage =
   | { type: 'score_update';  payload: ScoreData }
   | { type: 'game_end';      payload: GameEndPayload }
   | { type: 'server_status'; payload: ServerStatusPayload }
+  | { type: 'participant_codes'; payload: { entries: ParticipantCodeStatus[] } }
   | { type: 'manual_request'; payload: { slot: 0 | 1; aroundData: number[] } }
   /** 順序の約束: 同じ操作で盤面も動くときは replay_state → game_state → game_end の順で届く */
   | { type: 'replay_state';     payload: ReplayStatePayload };
