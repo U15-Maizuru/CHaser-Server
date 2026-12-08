@@ -153,7 +153,11 @@ export interface RoundResult {
 
 // --- Server lifecycle ---
 
-export type ClientType  = 'tcp' | 'cpu' | 'process' | 'manual';
+/**
+ * スロットの種類。'demo-careful' / 'demo-bold' は大会の前に見せるデモ対戦用の CPU
+ * (慎重派 / 積極派)。'cpu' (隣のアイテム以外はランダムに歩く) とは別物。
+ */
+export type ClientType  = 'tcp' | 'cpu' | 'process' | 'manual' | 'demo-careful' | 'demo-bold';
 export type ClientState = 'waiting' | 'connected' | 'ready';
 export type ServerPhase = 'setup' | 'playing' | 'finished';
 
