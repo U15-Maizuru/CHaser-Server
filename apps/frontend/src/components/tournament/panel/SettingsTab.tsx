@@ -28,11 +28,13 @@ export function SettingsTab({ state, maps, commands }: SettingsTabProps) {
 /**
  * 回戦ごとのマップ。
  *
- * 予選リーグの節は大会の設定に従うだけなので出さない。回戦名はバックエンドが組み立てた
- * stageLabels を使う (UI 側で節数を数え直さない)。
+ * 予選リーグの節は大会の設定に従うだけなので出さない。BOT対戦予選だけは予選のマップ
+ * そのものが競技条件なので出す。回戦名はバックエンドが組み立てた stageLabels を使う
+ * (UI 側で節数を数え直さない)。
  */
 function StageMapSection({ state, maps, commands }: SettingsTabProps) {
-  const offset = groupStageCount(state.matches);
+  const botStage = state.stage.format === 'bot-then-bracket';
+  const offset   = groupStageCount(state.matches);
   // id を 'THIRD' と決め打ちしない — bracket.ts の命名に依存せず、敗者戦かどうかで見分ける
   const thirdPlaceMatchId = state.matches.find(isConsolationMatch)?.id ?? null;
 
@@ -42,8 +44,14 @@ function StageMapSection({ state, maps, commands }: SettingsTabProps) {
         ここでの変更はこの大会の進行状態に保存され、次に「この試合を準備」したときから使われます。
         準備済みの試合が同じ回戦なら、その場で読み直します。
       </Hint>
+      {botStage && (
+        <Hint>
+          BOT対戦予選は<strong>全参加者が同じマップ</strong>で戦うのが前提です。
+          1試合でも実施したあとは変更できません。
+        </Hint>
+      )}
       {state.stageMaps.map((mapId, stage) => {
-        if (stage < offset) return null;
+        if (stage < offset && !botStage) return null;
         const label = state.stageLabels[stage] ?? `第${stage + 1}回戦`;
         return (
           <Field key={stage} label={label} labelWidth={88}>

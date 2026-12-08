@@ -3,6 +3,7 @@ import { compareByPlayOrder, hasQualifying, isByeMatch } from '@u15/ws-types';
 import { AppConnectionStrip } from './AppConnectionStrip';
 import type { TournamentCommands } from '../../../hooks/useGameState';
 import { confirmDialog } from '../../../lib/nativeDialog';
+import { BotQualifierSection } from '../qualifier/BotQualifierSection';
 import { QualifierSection } from '../qualifier/QualifierSection';
 import { MatchCard } from '../board/MatchCard';
 import { Button, Hint, Section } from '../../../ui';
@@ -35,8 +36,15 @@ export function ProgressTab({ state, commands, replay, appStatuses }: ProgressTa
     <>
       {appStatuses && <AppConnectionStrip tournamentId={state.tournamentId} statuses={appStatuses} />}
 
-      {/* 決勝進出者。同点で決まらなかった枠を運営が差し替える */}
-      {hasQualifying(state.stage.format) && (
+      {/* 決勝進出者。予選リーグは枠ごとの差し替え、BOT対戦予選は確認リストからの削除。
+          同点の決め方が違うので UI ごと分ける (詳しくは各コンポーネントの冒頭) */}
+      {state.stage.format === 'bot-then-bracket' ? (
+        <BotQualifierSection
+          state={state}
+          onExclude={commands.excludeQualifier}
+          onConfirm={commands.confirmQualifiers}
+        />
+      ) : hasQualifying(state.stage.format) && (
         <QualifierSection
           state={state}
           onChange={commands.setQualifier}
@@ -78,6 +86,7 @@ function MatchRow({ state, match, commands, replay }: {
       <MatchCard
         match={match}
         participants={state.participants}
+        format={state.stage.format}
         style={{ flex: 1, minWidth: 0 }}
       />
       <div style={s.actions}>
