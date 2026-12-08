@@ -15,6 +15,7 @@ import { useFrozenTournamentState } from '../hooks/useFrozenTournamentState';
 import { useCurrentMap } from '../hooks/useCurrentMap';
 import { useMapCatalogPreview } from '../hooks/useMapCatalogPreview';
 import { MainWindow } from './MainWindow';
+import { MultiLaneDisplay } from './MultiLaneDisplay';
 import { FitArea } from './FitArea';
 import { MapPreview } from './MapPreview';
 import { AnnouncementScreen } from './AnnouncementScreen';
@@ -45,7 +46,12 @@ import { SetupWaiting } from './SetupWaiting';
 
 type DisplayScene =
   'award' | 'standby' | 'waiting' | 'playing' | 'result' | 'preview' | 'announce' | 'list'
-  | 'opening-still' | 'opening' | 'replay';
+  | 'opening-still' | 'opening' | 'lanes' | 'replay';
+
+/** 並列実行中か (レーンが2本以上あり、どれかが対戦を抱えている) */
+function isRunningParallel(t: TournamentStatePayload | null | undefined): boolean {
+  return !!t && t.lanes.length > 1 && t.lanes.some(l => l.armedMatchId !== null);
+}
 
 export function displayScene(
   phase:         ServerPhase,
@@ -54,6 +60,14 @@ export function displayScene(
   previewMapId:  string | null,
   announcement:  AnnouncementState,
 ): DisplayScene {
+  // **並列実行中は分割画面がすべてに優先する。**
+  //
+  // このとき主レーンの phase / armedMatchId だけを見ても正しい場面にならない —
+  // 主レーンが空いていて副レーンだけが戦っている、という状態が普通に起きるため。
+  // 空き時間の割り込み (アナウンス・マッププレビュー) も、全レーンが空くまで出さない
+  // (どこかで対戦が走っている間に観戦画面を差し替えると、その対戦が見えなくなる)
+  if (isRunningParallel(tournament)) return 'lanes';
+
   const base = baseDisplayScene(phase, tournament, groupPhase);
   // 運営が出している割り込み (アナウンス / 手動マッププレビュー) は、対戦の空き時間
   // (waiting/standby) だけを置き換える。対戦中・結果表示・表彰中は割り込まない
@@ -122,6 +136,8 @@ const BGM_KEY_OF_SCENE: Record<DisplayScene, (round: 0 | 1) => BgmTrackKey> = {
   // 静止画 (流す前) と流し始めてからで曲を分ける。静止画の既定は無音
   'opening-still': () => 'bgmTrackOpeningStill',
   opening: () => 'bgmTrackOpening',
+  // 並列実行中は対戦曲。レーンごとに第1/第2ゲームがばらけるので、常に第1ゲームの曲にする
+  lanes:   () => 'bgmTrack0',
   // 使わない (リプレイ中は BGM を流さない。DisplayMode 側で 'none' にする)
   replay:  () => 'bgmTrack0',
 };
@@ -154,7 +170,7 @@ export function bgmOf(
 // 画面の暗転はこの単位で判定する。playing と result は同じ MainWindow をそのまま出し続ける
 // (盤面の上に結果を重ねるだけ) ので、両者の間に切り替えは無く暗転もしない。
 type VisualGroup =
-  'award' | 'standby' | 'waiting' | 'match' | 'preview' | 'announce' | 'list' | 'opening';
+  'award' | 'standby' | 'waiting' | 'match' | 'preview' | 'announce' | 'list' | 'opening' | 'lanes';
 
 function visualGroupOf(scene: DisplayScene): VisualGroup {
   // リプレイも盤面を出す場面。対戦と同じ MainWindow をそのまま使う
@@ -227,11 +243,13 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
   // 最初の目盛り (1秒後) が来るより前に明転が終わり、観客には常に "3" から見える
   const countdown = useStartCountdown(displayedGroup === 'match' && !replay.active, turnInfo);
 
+  // 並列実行中は SE を鳴らさない。N面ぶんの決着音・ターン音が重なると何も聞き取れず、
+  // どれか1面だけ鳴らしても他の面と食い違って見える。音は BGM 1本に絞る
   useGamePhaseSound({
     httpBase, snapshot, serverStatus: soundStatus, gameEnd, turnInfo, countdown,
     awarding: scene === 'award',
     // リプレイは等速で再生して進んだコマだけ音を付ける (replay.sound をサーバーが決める)
-    muted: effectiveMuted || (replay.active && !replay.sound), enabled: true,
+    muted: effectiveMuted || (replay.active && !replay.sound), enabled: scene !== 'lanes',
     volumeFor: key => volumeOf(prefs.seVolume, prefs.trackVolumes, key),
   });
   // 対戦中の BGM は開始カウントダウンが終わってから鳴らす (カウント中は無音)。
@@ -267,6 +285,10 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
         groupPhase={groupView.phase}
         holdingGroupResult={groupView.holdingResult}
       />
+    );
+  } else if (displayedGroup === 'lanes' && tournamentState) {
+    content = (
+      <MultiLaneDisplay wsUrl={wsUrl} lanes={tournamentState.lanes} prefs={prefs} />
     );
   } else if (displayedGroup === 'opening' && tournamentState) {
     content = <OpeningScreen state={tournamentState} displayTitle={prefs.displayTitle} />;
