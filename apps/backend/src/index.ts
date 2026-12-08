@@ -2,6 +2,7 @@ import { RoomManager } from './RoomManager.js';
 import { WsServer }    from './network/WsServer.js';
 import { getLocalIP }  from './network/localIp.js';
 import { handleHttpRequest, ensureDirectories } from './http/router.js';
+import { TournamentOrchestrator } from './tournament/TournamentOrchestrator.js';
 import { ParticipantHub } from './participant/ParticipantHub.js';
 import { ParticipantCodeStore } from './participant/codeStore.js';
 import { PARTICIPANT_WS_PATH } from '@u15/ws-types';
@@ -23,7 +24,18 @@ async function main() {
   rm.appHub = participants;
   ws.setParticipantHub(participants);
 
-  ws.httpServer.on('request', (req, res) => handleHttpRequest(req, res, rm));
+  // 大会運営。ServerManager 等には手を入れず、公開 API と 'status' イベントだけで駆動する
+  const tournament = new TournamentOrchestrator({
+    rm,
+    broadcast: (roomId, msg) => ws.broadcastToRoom(roomId, msg),
+    onBindingsChanged: () => participants.refresh(),
+  });
+  // 大会の参加者の参加コードは大会データの中にある。運営を始める前の大会のぶんも受け付ける
+  participants.setTournamentCodes(() => tournament.participantCodes());
+  ws.setTournament(tournament);
+
+  ws.httpServer.on('request', (req, res) =>
+    handleHttpRequest(req, res, rm, { boundRoomOf: id => tournament.boundRoomOf(id) }));
   ws.setRoomManager(rm);
 
   if (U15_MODE === 'local') {
@@ -47,7 +59,7 @@ async function main() {
     console.log(`  ポートプール: ${WEB_PORTS[0]}–${WEB_PORTS[1]} (最大${(WEB_PORTS[1] - WEB_PORTS[0] + 1) >> 1}並列ルーム)`);
   }
 
-  const shutdown = () => { rm.shutdown(); participants.close(); process.exit(0); };
+  const shutdown = () => { tournament.shutdown(); rm.shutdown(); participants.close(); process.exit(0); };
   process.on('SIGINT',  shutdown);
   process.on('SIGTERM', shutdown);
 }

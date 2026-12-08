@@ -291,7 +291,7 @@ export class ServerManager extends EventEmitter {
    * 自動で解除する (付けっぱなしのまま対戦画面が古い表示を出し続けないため)。
    */
   setMapPreview(mapId: string | null): void {
-    // 変わらないなら配信し直さない (同じ値が繰り返し届いても無駄な配信を出さない)
+    // 変わらないなら配信し直さない (大会の準備のたびに「解除」が呼ばれても無駄な配信を出さない)
     if (this.previewMapId === mapId) return;
     this.previewMapId = mapId;
     this.emitStatus();

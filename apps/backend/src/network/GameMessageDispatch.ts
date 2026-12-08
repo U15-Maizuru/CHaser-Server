@@ -1,11 +1,19 @@
 import type { WebSocket } from 'ws';
 import type { RoomManager } from '../RoomManager.js';
 import type { ManualClient } from '../clients/ManualClient.js';
+import type { TournamentMessageDispatch } from './TournamentMessageDispatch.js';
 import { isReplaySpeed, type FrontendMessage } from '@u15/ws-types';
 
 export interface GameMessageDispatchDeps {
   getRoomManualClients: (roomId: string) => Map<0 | 1, ManualClient> | undefined;
   sendError:            (ws: WebSocket, message: string) => void;
+  /** 大会運営メッセージの転送先 */
+  tournament:           TournamentMessageDispatch;
+  /**
+   * 運営がその部屋をリセットする直前に呼ぶ (大会運営中なら、その部屋で準備中の試合を取り消す)。
+   * 部屋のリセットだけでは、開始前に準備した試合が大会側で「準備済み」のまま残るため
+   */
+  beforeOperatorReset?: (roomId: string) => void;
 }
 
 /** ルーム内専用のゲームメッセージ (set_client / request_start / manual_action など) を処理する。 */
@@ -16,6 +24,9 @@ export class GameMessageDispatch {
     const room = this.rm.getRoom(roomId);
     if (!room) return;
     this.rm.touchRoom(roomId);
+
+    // 大会運営 (tournament_*) はここでは扱わない。ルームの存在確認だけ共通なので通してから渡す
+    if (this.deps.tournament.handle(ws, roomId, msg)) return;
 
     const manager = room.manager;
 
@@ -33,6 +44,7 @@ export class GameMessageDispatch {
         break;
       case 'request_reset':
         this.deps.getRoomManualClients(roomId)?.clear();
+        this.deps.beforeOperatorReset?.(roomId);
         manager.requestReset().catch((e) => this.deps.sendError(ws, `リセットに失敗しました: ${(e as Error).message}`));
         break;
       case 'load_map':
