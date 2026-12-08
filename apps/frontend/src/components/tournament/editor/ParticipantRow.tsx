@@ -1,5 +1,5 @@
 import type { CatalogEntry, ParticipantConnection } from '@u15/ws-types';
-import { PARTICIPANT_CONNECTIONS } from '@u15/ws-types';
+import { PARTICIPANT_CONNECTIONS, groupLabel } from '@u15/ws-types';
 import { HOT_COLOR, TEXT_MUTED, Button, Select, TextInput } from '../../../ui';
 import type { DraftParticipant, TournamentDraft } from './draft';
 
@@ -17,16 +17,19 @@ interface ParticipantRowProps {
   participant:     DraftParticipant;
   draft:           TournamentDraft;
   programs:        CatalogEntry[];
+  /** 予選リーグを自動で振り分けたときの、この人のリーグ */
+  autoGroup:       number;
   onPatch:         (p: Partial<DraftParticipant>) => void;
   onSelectProgram: (program: string) => void;
+  onSetGroup:      (group: number | undefined) => void;
   onMove:          (delta: number) => void;
   onRemove:        () => void;
 }
 
-// 名簿の1行。名前・氏名・所属・繋ぎ方・プログラムと、並べ替え・削除のボタン。
+// 名簿の1行。名前・氏名・所属・繋ぎ方・プログラム・予選リーグと、並べ替え・削除のボタン。
 export function ParticipantRow({
-  index: i, count, participant: p, draft, programs,
-  onPatch, onSelectProgram, onMove, onRemove,
+  index: i, count, participant: p, draft, programs, autoGroup,
+  onPatch, onSelectProgram, onSetGroup, onMove, onRemove,
 }: ParticipantRowProps) {
   /** この参加者の繋ぎ方 (参加者ごとの指定がなければ大会の既定) */
   const connection = p.connection ?? draft.connection;
@@ -81,6 +84,19 @@ export function ParticipantRow({
           {p.file && <option value="file">同梱: {p.file.file}</option>}
           {programs.map(pr => (
             <option key={pr.id} value={`lib:${pr.id}`}>{pr.displayName}</option>
+          ))}
+        </Select>
+      )}
+      {draft.format === 'group-then-bracket' && (
+        <Select
+          aria-label={`参加者${i + 1} の予選リーグ`}
+          value={p.group ?? ''}
+          onChange={e => onSetGroup(e.target.value === '' ? undefined : Number(e.target.value))}
+          style={{ width: 84 }}
+        >
+          <option value="">自動（{groupLabel(autoGroup)}）</option>
+          {Array.from({ length: draft.groupCount }, (_, g) => (
+            <option key={g} value={g}>{groupLabel(g)}リーグ</option>
           ))}
         </Select>
       )}

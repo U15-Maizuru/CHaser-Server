@@ -63,3 +63,25 @@ export function withProgramSelected(
     return next;
   });
 }
+
+/** i 番目の予選リーグを決める。undefined なら自動の振り分けに戻す */
+export function withGroup(
+  participants: DraftParticipant[], i: number, group: number | undefined,
+): DraftParticipant[] {
+  return participants.map((p, k) => {
+    if (k !== i) return p;
+    const next = { ...p };
+    if (group === undefined) delete next.group;
+    else next.group = group;
+    return next;
+  });
+}
+
+/** 全員の予選リーグを自動の振り分けに戻す */
+export function withoutGroups(participants: DraftParticipant[]): DraftParticipant[] {
+  return participants.map(p => {
+    const next = { ...p };
+    delete next.group;
+    return next;
+  });
+}
