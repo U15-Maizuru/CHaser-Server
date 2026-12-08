@@ -41,6 +41,14 @@ describe('ParticipantListScreen', () => {
       for (const p of people) expect(screen.getByText(p.name)).toBeInTheDocument();
     });
 
+  it('運営BOT はエントリーではないので出さない', () => {
+    const people = [person(1), person(2), person(99, { name: '運営BOT', isBot: true })];
+    render(<ParticipantListScreen state={state('single-elimination', people)} displayTitle="U15 大会" />);
+
+    expect(screen.getByText('2名')).toBeInTheDocument();
+    expect(screen.queryByText('運営BOT')).toBeNull();
+  });
+
   it('所属・氏名・プレイヤー名を並べて出す', () => {
     const people = [person(1, { affiliation: '舞鶴中', fullName: '舞鶴太郎' }), person(2)];
     render(<ParticipantListScreen state={state('single-elimination', people)} displayTitle="U15 大会" />);

@@ -1,5 +1,5 @@
 import type {
-  MatchSlotRef, ResolvedParticipant, TournamentMatch,
+  MatchSlotRef, ResolvedParticipant, TournamentFormat, TournamentMatch,
 } from '@u15/ws-types';
 import { boardLabelOf, slotPlaceholder } from '@u15/ws-types';
 import {
@@ -49,6 +49,8 @@ function matchCardHeight(match: TournamentMatch, withAffiliation: boolean): numb
 export interface MatchCardProps {
   match:        TournamentMatch;
   participants: ResolvedParticipant[];
+  /** 未確定の枠の呼び名を形式に合わせるため (「Aリーグ 1位」/「予選 1位」)。省略可 */
+  format?:      TournamentFormat;
   /** true なら選択できる (control / 専用窓)。display では false */
   interactive?: boolean;
   selected?:    boolean;
@@ -61,17 +63,19 @@ export interface MatchCardProps {
 }
 
 export function MatchCard({
-  match, participants, interactive = false, selected = false, upcoming = false,
+  match, participants, format, interactive = false, selected = false, upcoming = false,
   justFinished = false, onSelect, style,
 }: MatchCardProps) {
   // まだ相手が決まっていない枠でも、決まり方が分かるなら書く (「Aリーグ 1位」)。
   // 予選の結果待ちの準決勝が「—」だけだと、観客にも運営にも何を待っているのか伝わらない
   const nameOf = (id: string | null, isBye: boolean, ref: MatchSlotRef): string => {
     if (isBye) return '不戦';
-    if (!id)   return slotPlaceholder(ref) ?? '—';
+    if (!id)   return slotPlaceholder(ref, format) ?? '—';
     const p = participants.find(x => x.id === id);
     if (!p) return id;
-    return boardLabelOf(p).name;
+    // 運営BOT は参加者ではないので、名前だけだとエントリーの1人に見える
+    const shown = boardLabelOf(p).name;
+    return p.isBot ? `🤖 ${shown}` : shown;
   };
 
   // 所属は確定した参加者にだけ付く (「Aリーグ 1位」「不戦」には無い)

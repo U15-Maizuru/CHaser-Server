@@ -54,7 +54,7 @@ export function ParticipantName({
 // プレイヤー名だけ)。表は参加者の name / affiliation を直に読まず、必ず `boardLabelOf` を通すこと
 // (affiliationOf / boardNameOf / hasAffiliation はその薄い包み)。直に読むと大会の設定が効かない。
 
-/** 参加者一覧から、表に出す所属を引く。未確定の枠 (id が引けない)・所属を出さない設定では null */
+/** 参加者一覧から、表に出す所属を引く。BOT・未確定の枠 (id が引けない)・所属を出さない設定では null */
 export function affiliationOf(
   participants: ResolvedParticipant[], id: string | null | undefined,
 ): string | null {

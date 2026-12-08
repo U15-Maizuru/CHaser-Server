@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { stageRulesFor } from '../../../test/tournamentFixture';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type {
+  StageRules,
+  TournamentMatch, TournamentStatePayload,
+} from '@u15/ws-types';
 import { displayQualifyingPhase, QualifyingView, isQualifyingFinished, shouldShowFinale } from './QualifyingView';
-import { FINAL, groupStageState as state } from '../../../test/groupStageFixture';
+import { FINAL, groupStageState as state, participants, standing } from '../../../test/groupStageFixture';
 
 // 予選リーグ + 決勝トーナメントの見せ方。要点は2つ:
 //   ① リーグ表には**そのリーグの試合と参加者だけ**を渡すこと
@@ -197,5 +201,77 @@ describe('QualifyingView', () => {
     fireEvent.click(screen.getByText('決勝トーナメント'));
     expect(screen.getByText('Aリーグ 1位')).toBeTruthy();
     expect(screen.getByText('Bリーグ 1位')).toBeTruthy();
+  });
+});
+
+// ── BOT対戦予選 ──
+//
+// 位相の判断 (予選 / 決勝、確定待ちの据え置き) は予選リーグと完全に共通で、
+// 差し替わるのは予選側のボードだけ。ここではその分岐が効いていることを確かめる。
+
+describe('QualifyingView (BOT対戦予選)', () => {
+  /** 予選リーグ用の state を BOT対戦予選に読み替える (位相の判断は共通なので使い回せる) */
+  function botState(done: boolean, opts: { confirmed?: boolean } = {}): TournamentStatePayload {
+    const s = state(done, opts);
+    return {
+      ...s,
+      stage: { ...stageRulesFor('bot-then-bracket'), advanceCount: 2 } as StageRules,
+      // 1グループに全員。試合は各自 BOT と1試合
+      groups: [{
+        group: 0, label: 'A', participantIds: ['p1', 'p2', 'p3'],
+        standings: [standing('p1', 1), standing('p2', 2), standing('p3', 3)],
+      }],
+      participants: [
+        ...participants,
+        {
+          id: '__bot__', name: '運営BOT', seed: 0,
+          programCatalogId: null, builtinCpu: true, programName: '内蔵CPU', isBot: true,
+        },
+      ],
+      matches: [
+        ...['p1', 'p2', 'p3'].map((pid, i) => ({
+          id: `B-M${i + 1}`, stage: 0, order: i, label: `BOT対戦予選 第${i + 1}試合`, group: 0,
+          slotA: { kind: 'participant' as const, participantId: pid },
+          slotB: { kind: 'participant' as const, participantId: '__bot__' },
+          resolvedA: pid, resolvedB: '__bot__', byeA: false, byeB: false,
+          status: (done ? 'done' : 'ready') as TournamentMatch['status'],
+          ...(done ? { result: {
+            roundResults: [], set: null, decidedBy: 'walkover' as const,
+            winnerSide: 0 as const, capturedAt: 1, confirmedAt: 1,
+          } } : {}),
+        })),
+        { ...FINAL, slotB: { kind: 'group-rank' as const, group: 0, rank: 2 } },
+      ],
+    };
+  }
+
+  it('予選側では星取表ではなくエントリー + 順位リストを出す', () => {
+    render(<QualifyingView state={botState(false)} />);
+    expect(screen.getByText(/^エントリー/)).toBeTruthy();
+    expect(screen.getByText(/^試合結果/)).toBeTruthy();
+    expect(screen.queryByText('Aリーグ')).toBeNull();
+  });
+
+  it('タブの呼び名が「BOT対戦予選」になる', () => {
+    render(<QualifyingView state={botState(true, { confirmed: true })} showTabs />);
+    fireEvent.click(screen.getByText('BOT対戦予選'));
+    expect(screen.getByText(/^エントリー/)).toBeTruthy();
+  });
+
+  it('確定するまでは予選のまま、確定すると決勝トーナメント表へ移る (予選リーグと同じ)', () => {
+    render(<QualifyingView state={botState(true)} />);
+    expect(screen.getByText(/^エントリー/)).toBeTruthy();
+    cleanup();
+
+    render(<QualifyingView state={botState(true, { confirmed: true })} />);
+    expect(screen.getAllByText('決勝').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/^エントリー/)).toBeNull();
+  });
+
+  it('決まっていない枠は「予選 1位」と書く (リーグ名を付けない)', () => {
+    render(<QualifyingView state={botState(false)} showTabs />);
+    fireEvent.click(screen.getByText('決勝トーナメント'));
+    expect(screen.getByText('予選 1位')).toBeTruthy();
+    expect(screen.getByText('予選 2位')).toBeTruthy();
   });
 });

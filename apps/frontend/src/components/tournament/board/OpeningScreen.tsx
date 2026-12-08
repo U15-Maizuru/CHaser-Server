@@ -121,7 +121,8 @@ export interface OpeningScreenProps {
 
 export function OpeningScreen({ state, displayTitle }: OpeningScreenProps) {
   const startedAt = state.openingStartedAt;
-  const entrants = state.participants;
+  // 運営BOT はエントリーではないので出さない
+  const entrants = state.participants.filter(p => !p.isBot);
   const hasEntrants = entrants.length > 0;
 
   const [step, setStep] = useState<Step>('still');

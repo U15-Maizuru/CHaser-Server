@@ -2,14 +2,19 @@ import { useMemo, useState } from 'react';
 import type {
   GroupStanding, TournamentBracketView, TournamentGroupView, TournamentStatePayload,
 } from '@u15/ws-types';
-import { advancePerGroupOf, hasQualifying } from '@u15/ws-types';
+import { advancePerGroupOf, hasBotStage, hasQualifying } from '@u15/ws-types';
 import { isTournamentComplete } from '../../../lib/tournamentResult';
 import { FitArea } from '../../FitArea';
+import { BotStageBoard } from './BotStageBoard';
 import { BracketView } from './BracketView';
 import { LeagueTable } from './LeagueTable';
 import { Button, FONT_UI, TEXT_PRIMARY } from '../../../ui';
 
 // 「予選 + 決勝トーナメント」の全体像。予選の表と決勝トーナメント表を切り替えて見せる。
+//
+// 予選の中身は形式ごとに違うが (リーグの星取表 / BOT対戦の順位リスト)、
+// **「いま予選と決勝のどちらを出すか」の判断は完全に共通**なので、その位相だけをここに置く。
+// 分けて書くと、片方だけ「決勝進出者の確定を待つ」を実装し忘れて事故になる。
 //
 // 1画面に全部を詰めない理由: 予選2リーグの星取表と順位表だけで4枚あり、そこへ
 // トーナメント表を足すと、プロジェクターに映す観戦画面でどれも読めない大きさになる。
@@ -59,7 +64,9 @@ export function displayQualifyingPhase(state: TournamentStatePayload | null): {
 }
 
 /** 予選の呼び名。見出し・タブ・据え置きの文言で使う */
-export const QUALIFYING_LABEL = '予選リーグ';
+export function qualifyingLabel(state: TournamentStatePayload): string {
+  return hasBotStage(state.stage.format) ? 'BOT対戦予選' : '予選リーグ';
+}
 
 /**
  * そのグループから実際に上がる人。**運営が枠を手で差し替えたときだけ**返す。
@@ -164,6 +171,7 @@ export function QualifyingView({
     <BracketView
       matches={bracketMatches}
       participants={state.participants}
+      format={state.stage.format}
       upcomingId={state.armedMatchId}
       finishedId={finishedMatchId}
       view={bracketView}
@@ -172,6 +180,14 @@ export function QualifyingView({
       {...(onSelect ? { onSelect } : {})}
       fit
       maxScale={maxScale}
+    />
+  ) : hasBotStage(state.stage.format) ? (
+    <BotStageBoard
+      state={state}
+      maxScale={maxScale}
+      interactive={interactive}
+      {...(onSelect ? { onSelect } : {})}
+      finishedMatchId={finishedMatchId}
     />
   ) : finishedGroup ? (
     // 試合直後は当該リーグだけを、星取表と順位表を横に並べて出す
@@ -215,7 +231,7 @@ export function QualifyingView({
               selected={phase === p}
               onClick={() => setPicked(p)}
             >
-              {p === 'groups' ? QUALIFYING_LABEL : '決勝トーナメント'}
+              {p === 'groups' ? qualifyingLabel(state) : '決勝トーナメント'}
             </Button>
           ))}
           {picked !== null && picked !== autoPhase && (

@@ -2,7 +2,7 @@ import type { TournamentMatch, TournamentStatePayload } from '@u15/ws-types';
 import { hasQualifying, isTableDisplayView } from '@u15/ws-types';
 import { BracketView } from './BracketView';
 import { GroupIntroBoard } from './GroupIntroBoard';
-import { QualifyingView, QUALIFYING_LABEL, type QualifyingPhase } from './QualifyingView';
+import { QualifyingView, qualifyingLabel, type QualifyingPhase } from './QualifyingView';
 import { LeagueTable } from './LeagueTable';
 import { screenFrame } from './screenFrame';
 import { lastConfirmedMatch, matchSideLabels, winnerOf } from '../../../lib/tournamentResult';
@@ -105,7 +105,7 @@ export function TournamentStandby({
                   ラベルを差し替えるだけで、勝者・スコアはそのまま最終試合のものを見せ続ける
                   (差し替えてしまうと、最後の試合だけ結果を見せずに表へ飛ぶことになる) */}
               <span style={s.resultLabel}>
-                {holdingGroupResult ? `${QUALIFYING_LABEL} 最終結果` : shown.label}
+                {holdingGroupResult ? `${qualifyingLabel(state)} 最終結果` : shown.label}
               </span>
               {/* 所属は勝者名の上に小さく。「〜の勝ち」の一文は名前だけで組む。
                   勝者がいなくても set があれば (両者敗退ではなく) 引き分け — 数字を
