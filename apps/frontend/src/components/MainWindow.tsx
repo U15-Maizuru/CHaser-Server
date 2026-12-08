@@ -22,6 +22,7 @@ import {
 } from '../ui';
 import { drawText, winnerText } from '../lib/resultText';
 import { useBoardLayout } from '../hooks/useBoardLayout';
+import { MAIZURU_SCORING, type ScoringContext } from '../lib/koryuDisplay';
 
 interface Props {
   snapshot:        GameStateSnapshot   | null;
@@ -35,13 +36,15 @@ interface Props {
   variant:         'control' | 'display';
   countdown:       number | null;
   displayTitle:    string;
+  /** 得点計算のルールセット (大会に紐付いていなければ舞鶴大会ルール扱い) */
+  scoring?:        ScoringContext;
   /** 大会運営中のみ渡す。渡されていれば対戦画面のプレイヤー名を大会登録名で上書きする */
   tournament?:     TournamentStatePayload | null;
 }
 
 export function MainWindow({
   snapshot, gameEnd, serverStatus, isConnected, phase,
-  theme = 'Jewel', veilAlpha, variant, countdown, displayTitle, tournament,
+  theme = 'Jewel', veilAlpha, variant, countdown, displayTitle, scoring = MAIZURU_SCORING, tournament,
 }: Props) {
   const darkMode = (serverStatus?.darkMode ?? false) && countdown === null;
 
@@ -182,7 +185,7 @@ export function MainWindow({
           <>
             <PlayerSidePanel
               side={0} snapshot={snapshot} serverStatus={serverStatus}
-              width={panelW} maxHeight={panelH}
+              width={panelW} maxHeight={panelH} scoring={scoring}
             />
 
             {/* 中央列: probe div で実サイズを計測し board を中央に置く */}
@@ -213,7 +216,7 @@ export function MainWindow({
 
             <PlayerSidePanel
               side={1} snapshot={snapshot} serverStatus={serverStatus}
-              width={panelW} maxHeight={panelH}
+              width={panelW} maxHeight={panelH} scoring={scoring}
             />
           </>
         ) : (

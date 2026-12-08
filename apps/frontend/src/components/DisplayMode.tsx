@@ -25,6 +25,7 @@ import { TournamentStandby } from './tournament/board/TournamentStandby';
 import { ParticipantListScreen } from './tournament/board/ParticipantListScreen';
 import { OpeningScreen } from './tournament/board/OpeningScreen';
 import { isTournamentComplete } from '../lib/tournamentResult';
+import { scoringContextOf } from '../lib/koryuDisplay';
 import { BG_ROOT, PENALTY_COLOR, Splash } from '../ui';
 import { SetupWaiting } from './SetupWaiting';
 
@@ -210,10 +211,16 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
 
   // 試合結果を確定した瞬間、tournamentState は (armedMatchId=null, 該当試合 status='done') に
   // 即座に更新される。この変化そのものは正しいが、暗転が閉じ切って画面を隠す前に
-  // MainWindow が再描画されると、大会登録名からプログラム自己申告名への切り替わりが
-  // 暗転前に一瞬見えてしまう。displayedGroup がまだ切り替わっていない (= 暗転が閉じていない)
-  // 間は、MainWindow に渡す tournamentState を直前の値のまま凍結する
+  // MainWindow が再描画されると、大会登録名からプログラム自己申告名への切り替わりや、
+  // BOT予選の合計得点が決勝の獲得アイテム数表示に戻る切り替わりが暗転前に一瞬見えてしまう。
+  // displayedGroup がまだ切り替わっていない (= 暗転が閉じていない) 間は、MainWindow に渡す
+  // tournamentState (と、それに依存する得点表示の文脈) を直前の値のまま凍結する
+  const replayScoring = useMemo(() => scoringContextOf(null, prefs.scoreDisplayMode), [prefs.scoreDisplayMode]);
   const tournamentForMatch = useFrozenTournamentState(tournamentState, currentGroup === displayedGroup);
+  const scoring = useMemo(
+    () => scoringContextOf(tournamentForMatch, prefs.scoreDisplayMode),
+    [tournamentForMatch, prefs.scoreDisplayMode],
+  );
 
   // 対戦画面がマウントされた瞬間 (暗転が閉じきった瞬間) から開始カウントダウンを進める。
   // ServerManager の startDelayMs 側に暗転ぶん (SCENE_FADE_MS) の余裕を足してあるので、
@@ -284,6 +291,7 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
         groupPhase={groupView.phase}
         currentMap={currentMap}
         theme={prefs.theme}
+        soloScoringMode={prefs.scoreDisplayMode}
       />
     );
   } else {
@@ -301,6 +309,7 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
           variant="display"
           countdown={countdown}
           displayTitle={prefs.displayTitle}
+          scoring={replay.active ? replayScoring : scoring}
           // リプレイの選手名は記録に入っている。いま準備中の試合の名前で上書きしない
           tournament={replay.active ? null : tournamentForMatch}
         />
