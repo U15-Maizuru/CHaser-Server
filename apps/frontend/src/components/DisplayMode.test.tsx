@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
-import { DEFAULT_DISPLAY_PREFS, Reason, Winner } from '@u15/ws-types';
+import { DEFAULT_DISPLAY_PREFS, NO_ANNOUNCEMENT, Reason, Winner } from '@u15/ws-types';
 import type { RoundResult, ServerStatusPayload } from '@u15/ws-types';
 import { baseDisplayScene, displayScene } from './DisplayMode';
 import { SetupWaiting } from './SetupWaiting';
@@ -27,7 +27,7 @@ function status(roundResults: RoundResult[]): ServerStatusPayload {
     doubleMode: true, repeatMode: false, demoMode: false,
     currentRound: 1, roundResults, darkMode: false,
     mapSource: { kind: 'random' }, displayPrefs: DEFAULT_DISPLAY_PREFS,
-    previewMapId: null,
+    previewMapId: null, announcement: NO_ANNOUNCEMENT,
   };
 }
 
@@ -122,7 +122,7 @@ describe('SetupWaiting の揃うまでの案内', () => {
   });
 });
 
-// 手動マッププレビューは待機中だけを置き換える
+// 運営の割り込み (アナウンス / 手動マッププレビュー) は待機中だけを置き換える
 describe('displayScene', () => {
   it('対戦の段階どおりに待機・対戦・結果を出す', () => {
     expect(baseDisplayScene('setup')).toBe('waiting');
@@ -130,13 +130,21 @@ describe('displayScene', () => {
     expect(baseDisplayScene('finished')).toBe('result');
   });
 
+  const none = NO_ANNOUNCEMENT;
+  const announcement = { ...NO_ANNOUNCEMENT, visible: true, title: '休憩' };
+
   it('待機中はプレビューを出す', () => {
-    expect(displayScene('setup', 'map-1')).toBe('preview');
-    expect(displayScene('setup', null)).toBe('waiting');
+    expect(displayScene('setup', 'map-1', none)).toBe('preview');
+    expect(displayScene('setup', null, none)).toBe('waiting');
+  });
+
+  it('アナウンスのほうがプレビューより強い。文面が空なら出さない', () => {
+    expect(displayScene('setup', 'map-1', announcement)).toBe('announce');
+    expect(displayScene('setup', null, { ...NO_ANNOUNCEMENT, visible: true })).toBe('waiting');
   });
 
   it('対戦中・結果表示には割り込まない', () => {
-    expect(displayScene('playing', 'map-1')).toBe('playing');
-    expect(displayScene('finished', 'map-1')).toBe('result');
+    expect(displayScene('playing', 'map-1', announcement)).toBe('playing');
+    expect(displayScene('finished', 'map-1', announcement)).toBe('result');
   });
 });

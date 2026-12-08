@@ -1,9 +1,9 @@
 import { useMemo } from 'react';
 import type {
-  BgmTrackKey, DisplayPrefs, ServerPhase,
+  AnnouncementState, BgmTrackKey, DisplayPrefs, ServerPhase,
 } from '@u15/ws-types';
 import {
-  DEFAULT_DISPLAY_PREFS, loopsOf, SCENE_FADE_MS, volumeOf,
+  DEFAULT_DISPLAY_PREFS, loopsOf, NO_ANNOUNCEMENT, SCENE_FADE_MS, volumeOf,
 } from '@u15/ws-types';
 import { useGameState } from '../hooks/useGameState';
 import { useMuteOverride } from '../hooks/useMuteOverride';
@@ -18,21 +18,31 @@ import { FitArea } from './FitArea';
 import { MapPreview } from './MapPreview';
 import { BG_ROOT, PENALTY_COLOR, Splash } from '../ui';
 import { SetupWaiting } from './SetupWaiting';
+import { AnnouncementScreen } from './AnnouncementScreen';
 
 // ── 観客に出している画面 ──────────────────────────────────────────────────────
 //
-// 対戦中 (playing) と決着後 (result) は盤面が主役。それ以外の待機中は、運営が手動で
-// マッププレビューを出していればそれを、無ければ接続待ちの画面を出す。
+// 対戦中 (playing) と決着後 (result) は盤面が主役。それ以外の待機中は、運営が出している
+// 割り込み (アナウンス / 手動マッププレビュー) があればそれを、無ければ接続待ちの画面を出す。
 
-type DisplayScene = 'waiting' | 'playing' | 'result' | 'preview' | 'replay';
+type DisplayScene = 'waiting' | 'playing' | 'result' | 'preview' | 'announce' | 'replay';
 
 export function displayScene(
   phase:         ServerPhase,
   previewMapId:  string | null,
+  announcement:  AnnouncementState,
 ): DisplayScene {
   const base = baseDisplayScene(phase);
-  // 手動マッププレビューは対戦の空き時間 (waiting) だけを置き換える。対戦中・結果表示には割り込まない
-  if (base === 'waiting' && previewMapId) return 'preview';
+  // 運営が出している割り込み (アナウンス / 手動マッププレビュー) は、対戦の空き時間
+  // (waiting) だけを置き換える。対戦中・結果表示には割り込まない
+  if (base !== 'waiting') return base;
+  // アナウンスのほうが強い。休憩の案内を出したいのに、消し忘れたプレビューが
+  // 残っているせいで出ない、という取りこぼしを作らない。
+  // 文面が空なら出さない (真っ白な画面になる)
+  if (announcement.visible && (announcement.title !== '' || announcement.body !== '')) {
+    return 'announce';
+  }
+  if (previewMapId) return 'preview';
   return base;
 }
 
@@ -50,6 +60,8 @@ const BGM_KEY_OF_SCENE: Record<DisplayScene, (round: 0 | 1) => BgmTrackKey> = {
   playing: round => round === 1 ? 'bgmTrack1' : 'bgmTrack0',
   result:  () => 'bgmTrackResult',
   preview: () => 'bgmTrackWait',
+  // 運営アナウンス中も「次の対戦を待つ場面」なので待機中と同じ曲
+  announce: () => 'bgmTrackWait',
   // 使わない (リプレイ中は BGM を流さない。DisplayMode 側で 'none' にする)
   replay:  () => 'bgmTrack0',
 };
@@ -68,7 +80,7 @@ export function bgmOf(
 
 // 画面の暗転はこの単位で判定する。playing と result は同じ MainWindow をそのまま出し続ける
 // (盤面の上に結果を重ねるだけ) ので、両者の間に切り替えは無く暗転もしない。
-type VisualGroup = 'waiting' | 'match' | 'preview';
+type VisualGroup = 'waiting' | 'match' | 'preview' | 'announce';
 
 function visualGroupOf(scene: DisplayScene): VisualGroup {
   // リプレイも盤面を出す場面。対戦と同じ MainWindow をそのまま使う
@@ -94,6 +106,9 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
   // 自動で null に戻る、永続化しない一時状態)
   const previewMapId = serverStatus?.previewMapId ?? null;
 
+  // 運営が観戦画面へ出している休憩・再開時刻などの案内 (文面は残したまま出し入れできる)
+  const announcement = serverStatus?.announcement ?? NO_ANNOUNCEMENT;
+
   // いま観客に出すべき画面。BGM の曲選び (BGM_KEY_OF_SCENE) は、鳴らす音を
   // 即座に切り替えるためこの値をそのまま見る。描画だけは下の displayedGroup (暗転を挟んで
   // 遅れて切り替わる方) を見る — 条件を増やすと画面と音の食い違いが起きるので、
@@ -101,7 +116,7 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
   // リプレイ中は他のどの場面よりも優先して盤面を出す (開く側が対戦中でないことを確かめている)
   const scene = replay.active
     ? 'replay'
-    : displayScene(phase, previewMapId);
+    : displayScene(phase, previewMapId, announcement);
 
   // リプレイ中は phase='setup' のままなので、盤面・効果音には「再生中 / 最後まで来た」を渡す
   const shownPhase: ServerPhase = replay.active ? (replay.index >= replay.last ? 'finished' : 'playing') : phase;
@@ -149,7 +164,9 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
   }
 
   let content: React.ReactNode;
-  if (displayedGroup === 'preview') {
+  if (displayedGroup === 'announce') {
+    content = <AnnouncementScreen announcement={announcement} displayTitle={prefs.displayTitle} />;
+  } else if (displayedGroup === 'preview') {
     content = manualPreview ? (
       <div style={previewRootStyle}>
         <FitArea maxScale={3}>
