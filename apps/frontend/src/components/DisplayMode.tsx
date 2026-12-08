@@ -1,0 +1,217 @@
+import type {
+  BgmTrackKey, DisplayPrefs, ServerPhase,
+} from '@u15/ws-types';
+import {
+  DEFAULT_DISPLAY_PREFS, loopsOf, SCENE_FADE_MS, volumeOf,
+} from '@u15/ws-types';
+import { useGameState } from '../hooks/useGameState';
+import { useMuteOverride } from '../hooks/useMuteOverride';
+import { useGamePhaseSound } from '../hooks/useGamePhaseSound';
+import { useStartCountdown } from '../hooks/useStartCountdown';
+import { useBgm } from '../hooks/useBgm';
+import { useSceneTransition } from '../hooks/useSceneTransition';
+import { useCurrentMap } from '../hooks/useCurrentMap';
+import { useMapCatalogPreview } from '../hooks/useMapCatalogPreview';
+import { MainWindow } from './MainWindow';
+import { FitArea } from './FitArea';
+import { MapPreview } from './MapPreview';
+import { BG_ROOT, Splash } from '../ui';
+import { SetupWaiting } from './SetupWaiting';
+
+// ── 観客に出している画面 ──────────────────────────────────────────────────────
+//
+// 対戦中 (playing) と決着後 (result) は盤面が主役。それ以外の待機中は、運営が手動で
+// マッププレビューを出していればそれを、無ければ接続待ちの画面を出す。
+
+type DisplayScene = 'waiting' | 'playing' | 'result' | 'preview';
+
+export function displayScene(
+  phase:         ServerPhase,
+  previewMapId:  string | null,
+): DisplayScene {
+  const base = baseDisplayScene(phase);
+  // 手動マッププレビューは対戦の空き時間 (waiting) だけを置き換える。対戦中・結果表示には割り込まない
+  if (base === 'waiting' && previewMapId) return 'preview';
+  return base;
+}
+
+export function baseDisplayScene(phase: ServerPhase): 'waiting' | 'playing' | 'result' {
+  if (phase === 'playing')  return 'playing';
+  if (phase === 'finished') return 'result';
+  return 'waiting';
+}
+
+// 場面ごとに鳴らす BGM。決着後 (result) を接続待ちと分けているのは、決着した盤面を
+// 見せる時間と、次のプログラムを待つ時間とで会場の空気が違うため。
+// playing だけは currentRound (2ゲーム制の1ゲーム目/2ゲーム目) も見て選ぶ
+const BGM_KEY_OF_SCENE: Record<DisplayScene, (round: 0 | 1) => BgmTrackKey> = {
+  waiting: () => 'bgmTrackWait',
+  playing: round => round === 1 ? 'bgmTrack1' : 'bgmTrack0',
+  result:  () => 'bgmTrackResult',
+  preview: () => 'bgmTrackWait',
+};
+
+/** 場面で鳴らす曲と、その実際の音量・ループ */
+export function bgmOf(
+  p: DisplayPrefs, scene: DisplayScene, round: 0 | 1,
+): { track: string; volume: number; loop: boolean } {
+  const key = BGM_KEY_OF_SCENE[scene](round);
+  return {
+    track:  p[key],
+    volume: volumeOf(p.bgmVolume, p.trackVolumes, key),
+    loop:   loopsOf(p.trackLoops, key),
+  };
+}
+
+// 画面の暗転はこの単位で判定する。playing と result は同じ MainWindow をそのまま出し続ける
+// (盤面の上に結果を重ねるだけ) ので、両者の間に切り替えは無く暗転もしない。
+type VisualGroup = 'waiting' | 'match' | 'preview';
+
+function visualGroupOf(scene: DisplayScene): VisualGroup {
+  if (scene === 'playing' || scene === 'result') return 'match';
+  return scene;
+}
+
+export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId: string; httpBase: string }) {
+  const state   = useGameState(wsUrl, roomId);
+  const { serverStatus, snapshot, turnInfo, gameEnd, isConnected } = state;
+  const prefs = serverStatus?.displayPrefs ?? DEFAULT_DISPLAY_PREFS;
+
+  // 表示・BGM 選曲・タイトル等はコントロールパネルが決めて全観戦画面に配信する値をそのまま使う。
+  // SE/BGM のミュートだけは、ブラウザで観戦している端末ごとに上書きできる (自分の音量として)。
+  // 会場の Electron 表示ウィンドウ (プロジェクタ等) には上書き UI を出さない
+  const isBrowserSpectator = !window.electronAPI;
+  const { override: muteOverride, setOverride: setMuteOverride } = useMuteOverride();
+  const effectiveMuted    = isBrowserSpectator && muteOverride !== null ? muteOverride : prefs.muted;
+  const effectiveBgmMuted = isBrowserSpectator && muteOverride !== null ? muteOverride : prefs.bgmMuted;
+
+  const phase = serverStatus?.phase ?? 'setup';
+  // 運営がマップ管理画面から手動プレビューを出しているか (ServerManager 側で対戦開始時に
+  // 自動で null に戻る、永続化しない一時状態)
+  const previewMapId = serverStatus?.previewMapId ?? null;
+
+  // いま観客に出すべき画面。BGM の曲選び (BGM_KEY_OF_SCENE) は、鳴らす音を
+  // 即座に切り替えるためこの値をそのまま見る。描画だけは下の displayedGroup (暗転を挟んで
+  // 遅れて切り替わる方) を見る — 条件を増やすと画面と音の食い違いが起きるので、
+  // 「画面用に何を出すか」と「音用に何を鳴らすか」は常にこの scene 一つから決める
+  const scene = displayScene(phase, previewMapId);
+
+  // 画面の切り替え自体は即座にせず、BGM のクロスフェードと同じ長さの暗転を挟む
+  // (useSceneTransition のコメント参照)。以下の出し分けは displayedGroup だけを見る
+  const currentGroup = visualGroupOf(scene);
+  const { displayed: displayedGroup, curtain } = useSceneTransition(currentGroup);
+
+  // 対戦画面がマウントされた瞬間 (暗転が閉じきった瞬間) から開始カウントダウンを進める。
+  // ServerManager の startDelayMs 側に暗転ぶん (SCENE_FADE_MS) の余裕を足してあるので、
+  // 最初の目盛り (1秒後) が来るより前に明転が終わり、観客には常に "3" から見える
+  const countdown = useStartCountdown(displayedGroup === 'match', turnInfo);
+
+  useGamePhaseSound({
+    httpBase, snapshot, serverStatus, gameEnd, turnInfo, countdown,
+    muted: effectiveMuted, enabled: true,
+    volumeFor: key => volumeOf(prefs.seVolume, prefs.trackVolumes, key),
+  });
+  // 対戦中の BGM は開始カウントダウンが終わってから鳴らす (カウント中は無音)。
+  // 合図に turnInfo を使うのは、phase が playing になった時点ではまだカウント中で、
+  // かつ **カウントの残り秒は effect で入るため最初の描画では null** になるから。
+  // 残り秒で判定すると、その1描画のあいだだけ曲が鳴り出してしまう。
+  const holdingBgm = scene === 'playing' && !turnInfo;
+  const bgm = bgmOf(prefs, scene, serverStatus?.currentRound ?? 0);
+  useBgm(httpBase, holdingBgm ? 'none' : bgm.track, effectiveBgmMuted, true, bgm.volume, bgm.loop);
+  // 待機中にこれから戦うマップを見せる (対戦中は盤面そのものが出るので使わない)
+  const { currentMap } = useCurrentMap(httpBase, roomId, isConnected, serverStatus);
+  // 手動プレビュー中のマップ本体 (ライブラリの1件、room には触れない)
+  const manualPreview = useMapCatalogPreview(httpBase, previewMapId);
+
+  if (!isConnected) {
+    return (
+      <Splash title={prefs.displayTitle} sub="バックエンドに接続中...">
+        {isBrowserSpectator && (
+          <MuteToggle muted={effectiveMuted} onToggle={() => setMuteOverride(!effectiveMuted)} />
+        )}
+      </Splash>
+    );
+  }
+
+  let content: React.ReactNode;
+  if (displayedGroup === 'preview') {
+    content = manualPreview ? (
+      <div style={previewRootStyle}>
+        <FitArea maxScale={3}>
+          <MapPreview map={manualPreview.data} theme={prefs.theme} flip={false} label={manualPreview.displayName} />
+        </FitArea>
+      </div>
+    ) : null;
+  } else if (displayedGroup === 'waiting') {
+    content = (
+      <SetupWaiting
+        serverStatus={serverStatus}
+        displayTitle={prefs.displayTitle}
+        currentMap={currentMap}
+        theme={prefs.theme}
+      />
+    );
+  } else {
+    content = (
+      <div style={{ height: '100vh' }}>
+        <MainWindow
+          snapshot={snapshot}
+          turnInfo={turnInfo}
+          gameEnd={gameEnd}
+          serverStatus={serverStatus}
+          isConnected={isConnected}
+          phase={phase}
+          theme={prefs.theme}
+          veilAlpha={prefs.veilAlpha}
+          variant="display"
+          countdown={countdown}
+          displayTitle={prefs.displayTitle}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {content}
+      <div style={{ ...curtainStyle, opacity: curtain }} />
+      {/* 対戦中 (match) は盤面上部のプレイヤー名表示と重なるので出さない */}
+      {isBrowserSpectator && displayedGroup !== 'match' && (
+        <MuteToggle muted={effectiveMuted} onToggle={() => setMuteOverride(!effectiveMuted)} />
+      )}
+    </>
+  );
+}
+
+/**
+ * ブラウザ観戦者だけに出す、自分の端末用のミュート切り替え。会場の Electron 表示ウィンドウ
+ * (プロジェクタ等、観客の目に触れる画面) には出さない — DisplayMode 側で isBrowserSpectator を見て出し分ける
+ */
+function MuteToggle({ muted, onToggle }: { muted: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" onClick={onToggle} style={muteToggleStyle}>
+      {muted ? 'ミュート解除' : 'ミュート'}
+    </button>
+  );
+}
+
+const muteToggleStyle: React.CSSProperties = {
+  position: 'fixed', top: 12, right: 12, zIndex: 10000,
+  padding: '6px 12px', borderRadius: 999, border: 'none',
+  background: 'rgba(0, 0, 0, 0.55)', color: '#fff',
+  fontSize: 12, fontWeight: 700, letterSpacing: '0.04em',
+  cursor: 'pointer',
+};
+
+// 場面切り替えの暗転。displayedGroup が裏で入れ替わる間、画面全体を黒で覆う
+const curtainStyle: React.CSSProperties = {
+  position: 'fixed', inset: 0, background: '#000',
+  transition: `opacity ${SCENE_FADE_MS}ms ease`,
+  pointerEvents: 'none', zIndex: 9999,
+};
+
+// 手動プレビュー中。タイトルやチームカードは出さず、マップだけを画面いっぱいに表示する
+const previewRootStyle: React.CSSProperties = {
+  height: '100vh', boxSizing: 'border-box', padding: '20px 16px',
+  background: BG_ROOT,
+};
