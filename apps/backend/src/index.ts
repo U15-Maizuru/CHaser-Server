@@ -2,6 +2,9 @@ import { RoomManager } from './RoomManager.js';
 import { WsServer }    from './network/WsServer.js';
 import { getLocalIP }  from './network/localIp.js';
 import { handleHttpRequest, ensureDirectories } from './http/router.js';
+import { ParticipantHub } from './participant/ParticipantHub.js';
+import { ParticipantCodeStore } from './participant/codeStore.js';
+import { PARTICIPANT_WS_PATH } from '@u15/ws-types';
 
 const PORT       = Number(process.env['PORT'] ?? 8765);
 const U15_MODE   = process.env['U15_MODE'] ?? 'local';   // 'local' | 'web'
@@ -14,6 +17,11 @@ async function main() {
 
   const ws = new WsServer(PORT);
   const rm = new RoomManager(U15_MODE === 'web' ? WEB_PORTS : undefined);
+
+  // 参加アプリ (参加コードで繋ぐ参加者の PC) の入口。部屋を作る前に配線する
+  const participants = new ParticipantHub(new ParticipantCodeStore());
+  rm.appHub = participants;
+  ws.setParticipantHub(participants);
 
   ws.httpServer.on('request', (req, res) => handleHttpRequest(req, res, rm));
   ws.setRoomManager(rm);
@@ -30,6 +38,7 @@ async function main() {
     console.log(`  COOL AI 接続先: ${localIP}:${LOCAL_PORTS[0]}`);
     console.log(`  HOT  AI 接続先: ${localIP}:${LOCAL_PORTS[1]}`);
     console.log(`  WebSocket:      ws://${localIP}:${PORT}`);
+    console.log(`  参加アプリ:     ws://${localIP}:${PORT}${PARTICIPANT_WS_PATH}`);
   } else {
     console.log('CHaser Server starting... (Webサービスモード)');
     console.log(`  ─────────────────────────────────────────`);
@@ -38,7 +47,7 @@ async function main() {
     console.log(`  ポートプール: ${WEB_PORTS[0]}–${WEB_PORTS[1]} (最大${(WEB_PORTS[1] - WEB_PORTS[0] + 1) >> 1}並列ルーム)`);
   }
 
-  const shutdown = () => { rm.shutdown(); process.exit(0); };
+  const shutdown = () => { rm.shutdown(); participants.close(); process.exit(0); };
   process.on('SIGINT',  shutdown);
   process.on('SIGTERM', shutdown);
 }

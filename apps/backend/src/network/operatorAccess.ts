@@ -1,6 +1,6 @@
 import os from 'node:os';
 import type { IncomingMessage } from 'node:http';
-import type { FrontendMessage } from '@u15/ws-types';
+import type { FrontendMessage, LobbyMessage, WsMessage } from '@u15/ws-types';
 
 // 運営の操作を受け付ける相手の判定。
 //
@@ -51,16 +51,22 @@ export function isOperatorRequest(req: IncomingMessage): boolean {
   return isOwnAddress(req.socket.remoteAddress) && isOperatorOrigin(Array.isArray(origin) ? origin[0] : origin);
 }
 
-/** allow = 処理する / deny = 断って理由を返す */
-export type MessageVerdict = 'allow' | 'deny';
+/** allow = 処理する / ignore = 黙って捨てる / deny = 断って理由を返す */
+export type MessageVerdict = 'allow' | 'ignore' | 'deny';
 
 export const OPERATOR_ONLY_MESSAGE = 'この操作は運営の PC からだけできます';
 
 export function judgeMessage(mode: ServerMode, operator: boolean, msg: FrontendMessage): MessageVerdict {
   if (operator) return 'allow';
   if (msg.type === 'join_room' || msg.type === 'list_rooms') return 'allow';
+  // 観戦画面も運営画面と同じ処理で、繋いだ直後に一覧を求めてくる。毎回断りを返すとただの雑音
+  if (msg.type === 'participant_codes_request') return 'ignore';
   if (mode === 'local') return 'deny';
-  // web モード: 部屋の操作は誰でもできる (ロビーで部屋を作った人がその部屋の運営)
+
+  // web モード: 部屋の操作は誰でもできる (ロビーで部屋を作った人がその部屋の運営)。
+  // 参加コードはサーバー全体の持ち物で、見えればなりすませるので、運営 PC だけが扱う
+  if (msg.type.startsWith('participant_codes_')) return 'deny';
+  if (msg.type === 'set_client' && msg.payload.clientType === 'app') return 'deny';
   return 'allow';
 }
 
@@ -72,4 +78,11 @@ export function allowsHttp(mode: ServerMode, operator: boolean, method: string |
   // (プログラム・ライブラリ・音源・リプレイ) は、サーバーでコードが動くか、
   // ほかの部屋とも共有するサーバー全体の持ち物なので、運営 PC だけ
   return pathname === '/api/maps' || pathname.startsWith('/api/maps/');
+}
+
+/** 観戦の接続へ送る前に、参加コードを抜く (見えれば、その参加者になりすませる) */
+export function forSpectator<M extends WsMessage | LobbyMessage>(msg: M): M {
+  if (msg.type !== 'server_status') return msg;
+  const clients = msg.payload.clients.map(({ appCode: _secret, ...rest }) => rest);
+  return { ...msg, payload: { ...msg.payload, clients } } as M;
 }

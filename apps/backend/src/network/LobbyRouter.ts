@@ -13,6 +13,8 @@ export interface LobbyRouterDeps {
    * (server_status と同じ考え方。ここは中身が何かを知らない)。
    */
   getExtraJoinMessages?: (roomId: string) => WsMessage[];
+  /** 送る前にその接続向けの形にする (観戦の接続から参加コードを抜く)。省略時はそのまま送る */
+  prepare?: <M extends LobbyMessage | WsMessage>(ws: WebSocket, msg: M) => M;
 }
 
 /**
@@ -74,6 +76,6 @@ export class LobbyRouter {
   }
 
   private send(ws: WebSocket, msg: LobbyMessage | WsMessage): void {
-    ws.send(JSON.stringify(msg));
+    ws.send(JSON.stringify(this.deps.prepare ? this.deps.prepare(ws, msg) : msg));
   }
 }
