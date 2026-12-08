@@ -6,6 +6,23 @@ import {
   RADIUS_PILL, RADIUS_SM, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, TURN_BASE,
 } from './tokens';
 
+/** ラベルと入力を横1列に並べる。`labelWidth` を揃えると縦の目線が通る */
+export function Field({
+  label, labelWidth = 96, style, children,
+}: {
+  label: ReactNode;
+  labelWidth?: number;
+  style?: CSSProperties;
+  children: ReactNode;
+}) {
+  return (
+    <div style={{ ...s.field, ...style }}>
+      <span style={{ ...s.label, width: labelWidth }}>{label}</span>
+      {children}
+    </div>
+  );
+}
+
 export function TextInput({ style, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...rest} style={{ ...s.input, ...style }} />;
 }
@@ -15,7 +32,7 @@ export function NumberInput({ style, ...rest }: InputHTMLAttributes<HTMLInputEle
   return <input type="number" {...rest} style={{ ...s.input, ...s.number, ...style }} />;
 }
 
-/** 複数行の入力。改行をそのまま持つ文字列 (1行に1人ずつ並べた名前など) に使う */
+/** 複数行の入力。改行をそのまま持つ文字列 (観戦画面のアナウンスの本文など) に使う */
 export function TextArea({ style, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
   return <textarea {...rest} style={{ ...s.input, ...s.textarea, ...style }} />;
 }
@@ -60,6 +77,8 @@ export function ChipRow({ style, children }: { style?: CSSProperties; children: 
 }
 
 const s: Record<string, CSSProperties> = {
+  field: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, fontSize: 12 },
+  label: { flexShrink: 0, fontSize: 11, color: TEXT_SECONDARY },
   input: {
     minWidth: 0, padding: '5px 8px', background: BG_ROOT,
     border: `1px solid ${BORDER_COLOR}`, borderRadius: RADIUS_SM,
