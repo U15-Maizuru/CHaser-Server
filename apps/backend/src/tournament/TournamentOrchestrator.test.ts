@@ -68,9 +68,9 @@ describe('TournamentOrchestrator', () => {
       rm,
       broadcast: (roomId, msg) => sent.push({ roomId, msg }),
       // 自動進行の「観客に見せる間」はテストでは要らない。ただし arm だけは
-      // 少し置く — 確定を見届ける前に次の対戦が始まってしまうため
+      // 少し置く — 確定や予選確定を見届ける前に次の対戦が始まってしまうため
       autoPlayDelaysMs: {
-        arm: 300, start: 10, nextRound: 10, confirm: 10, restart: 10,
+        arm: 300, start: 10, nextRound: 10, confirm: 10, qualifiers: 10, restart: 10,
       },
       random: () => random(),
     });
@@ -84,7 +84,22 @@ describe('TournamentOrchestrator', () => {
     fs.rmSync(mapCatalogDir(), { recursive: true, force: true });
   });
 
-  describe('観戦画面の表示', () => {
+  describe('観戦画面の表示 (予選なしの大会)', () => {
+    it('切り替える表が無い形式では拒否する', () => {
+      writeCup(cupDef());
+      orch.bind(ROOM, CUP);
+      expect(() => orch.setDisplayView(ROOM, 'groups')).toThrow(TournamentError);
+      // 決勝進出者の一覧も予選のある形式だけ
+      expect(() => orch.setDisplayView(ROOM, 'qualifiers')).toThrow(TournamentError);
+    });
+
+    it('予選リーグ表のリーグ指定は予選リーグの大会だけ', () => {
+      writeCup(cupDef());
+      orch.bind(ROOM, CUP);
+      expect(() => orch.setGroupView(ROOM, 0)).toThrow(TournamentError);
+      expect(() => orch.setGroupView(ROOM, 'all')).toThrow(TournamentError);
+    });
+
     it('トーナメント表の型を切り替えられる (既定は進行に追従)', () => {
       writeCup(cupDef());
       orch.bind(ROOM, CUP);
@@ -138,7 +153,7 @@ describe('TournamentOrchestrator', () => {
       expect(lastState()!.displayView).toBe('opening');
     });
 
-    it('参加者一覧を出せる。次の試合を準備すると自動で進行に戻る', async () => {
+    it('参加者一覧は予選のない形式でも出せる。次の試合を準備すると自動で進行に戻る', async () => {
       writeCup(cupDef());
       orch.bind(ROOM, CUP);
 
@@ -1129,7 +1144,7 @@ describe('TournamentOrchestrator', () => {
         expect(onDisk.participants.map((p: { seed: number }) => p.seed)).toEqual([1, 2]);
       }, 60_000);
 
-      it('トーナメントの並びを手で決めていれば、そのまま繰り返す', async () => {
+      it('決勝トーナメントの並びを手で決めていれば、そのまま繰り返す', async () => {
         writeCup(cupDef({
           participants: soloCup().participants,
           bracket: { size: 2, slots: ['p1', 'p2'] },
@@ -1162,6 +1177,321 @@ describe('TournamentOrchestrator', () => {
       await waitFor('停止', () => !lastState()!.autoPlay.enabled);
       expect(lastState()!.autoPlay.stoppedReason).toBe('全ての試合が終了しました');
       expect(matchOf('FINAL').status).toBe('done');
+    });
+  });
+
+  // ── 予選リーグ + 決勝トーナメント ────────────────────────────────────────
+  describe('予選リーグ + 決勝トーナメント', () => {
+    /**
+     * 6人2リーグ×上位2。蛇行配分で A=[p1,p4,p5] / B=[p2,p3,p6]、各リーグ3試合。
+     * 3人リーグにするのは、上位2枠の「外」に控えを1人置いて差し替えを試せるようにするため。
+     */
+    const groupCup = (overrides: Record<string, unknown> = {}) => cupDef({
+      format: 'group-then-bracket',
+      stage: { groupCount: 2, advancePerGroup: 2 },
+      participants: Array.from({ length: 6 }, (_, i) => ({
+        id: `p${i + 1}`, name: `T${i + 1}`, seed: i + 1, program: { builtin: 'cpu' },
+      })),
+      ...overrides,
+    });
+
+    /** 予選を全部 slotA の勝ちで終わらせる → 順位は選手番号順に決まる */
+    const finishGroups = () => {
+      for (const m of lastState()!.matches.filter(x => x.group !== undefined)) {
+        orch.setWalkover(ROOM, m.id, 0);
+      }
+    };
+
+    it('予選が終わると決勝進出者が自動で埋まり、1回戦がクロス配置になる', () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      expect(lastState()!.qualifiers!.every(q => q.pending)).toBe(true);
+      expect(matchOf('SF1').status).toBe('pending');
+
+      finishGroups();
+
+      const qs = lastState()!.qualifiers!;
+      expect(qs.every(q => !q.pending)).toBe(true);
+      expect(qs.map(q => q.participantId)).toEqual(['p1', 'p4', 'p2', 'p3']);
+      // A1 vs B2 / B1 vs A2 (先攻/後攻は1ゲーム制ではランダムなのでどちらの枠かは問わない)
+      expect([matchOf('SF1').resolvedA, matchOf('SF1').resolvedB].sort()).toEqual(['p1', 'p3']);
+      expect([matchOf('SF2').resolvedA, matchOf('SF2').resolvedB].sort()).toEqual(['p2', 'p4']);
+      expect(matchOf('SF1').status).toBe('ready');
+    });
+
+    it('予選の引き分けはそのまま確定できる (決勝の引き分けは拒否する)', () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+
+      orch.setWalkover(ROOM, 'G1-D1M1', null);
+      expect(() => orch.confirmResult(ROOM, 'G1-D1M1')).not.toThrow();
+
+      finishGroups();
+      orch.setWalkover(ROOM, 'SF1', null);
+      expect(() => orch.confirmResult(ROOM, 'SF1')).toThrow(TournamentError);
+    });
+
+    it('決勝進出者を差し替えるとトーナメント表に反映され、null で自動に戻る', () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      finishGroups();
+      const slotOf1 = (): [string | null, string | null] =>
+        [matchOf('SF1').resolvedA, matchOf('SF1').resolvedB];
+      expect(slotOf1()).toContain('p1');
+
+      orch.setQualifier(ROOM, 0, 1, 'p5');
+      expect(slotOf1()).toContain('p5');
+      expect(slotOf1()).not.toContain('p1');
+      expect(lastState()!.qualifiers![0]!.manualParticipantId).toBe('p5');
+      expect(lastState()!.qualifiers![0]!.autoParticipantId).toBe('p1');
+
+      orch.setQualifier(ROOM, 0, 1, null);
+      expect(slotOf1()).toContain('p1');
+    });
+
+    it('そのリーグの所属でない人は指定できない', () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      finishGroups();
+      expect(() => orch.setQualifier(ROOM, 0, 1, 'p2')).toThrow(TournamentError);
+    });
+
+    it('同じ人を2つの枠に入れられない', () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      finishGroups();
+      // 2位の枠には自動で p4 が入っている
+      expect(() => orch.setQualifier(ROOM, 0, 1, 'p4')).toThrow(TournamentError);
+    });
+
+    it('準備中の試合が使う枠は差し替えられない', async () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      finishGroups();
+      orch.confirmQualifiers(ROOM, true);
+      await orch.armMatch(ROOM, 'SF1');
+
+      expect(() => orch.setQualifier(ROOM, 0, 1, 'p5')).toThrow(TournamentError);
+    });
+
+    it('実施済みの試合が使う枠は cascade なしでは差し替えられない', () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      finishGroups();
+      orch.setWalkover(ROOM, 'SF1', 0);
+
+      expect(() => orch.setQualifier(ROOM, 0, 1, 'p5')).toThrow(TournamentError);
+
+      // cascade を付ければ結果ごと巻き戻して差し替わる
+      orch.setQualifier(ROOM, 0, 1, 'p5', true);
+      expect(matchOf('SF1').result).toBeUndefined();
+      expect([matchOf('SF1').resolvedA, matchOf('SF1').resolvedB]).toContain('p5');
+    });
+
+    it('予選をやり直すと決勝トーナメントも巻き戻る', () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      finishGroups();
+      orch.setWalkover(ROOM, 'SF1', 0);
+
+      expect(() => orch.reopenMatch(ROOM, 'G1-D1M1')).toThrow(TournamentError);
+      orch.reopenMatch(ROOM, 'G1-D1M1', true);
+
+      expect(matchOf('SF1').status).toBe('pending');
+      expect(lastState()!.qualifiers!.slice(0, 2).every(q => q.pending)).toBe(true);
+    });
+
+    it('予選が終わるまで決勝進出者は確定できない', () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      expect(lastState()!.qualifiersConfirmed).toBe(false);
+      expect(() => orch.confirmQualifiers(ROOM, true)).toThrow(TournamentError);
+    });
+
+    it('確定するまで決勝トーナメントの試合は準備できない', async () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      finishGroups();
+      expect(matchOf('SF1').status).toBe('ready');
+
+      await expect(orch.armMatch(ROOM, 'SF1')).rejects.toThrow(TournamentError);
+
+      orch.confirmQualifiers(ROOM, true);
+      expect(lastState()!.qualifiersConfirmed).toBe(true);
+      await expect(orch.armMatch(ROOM, 'SF1')).resolves.toBeUndefined();
+    });
+
+    it('オートプレイは予選が終わると決勝進出者を確定して決勝へ進む', async () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      finishGroups();
+      expect(lastState()!.qualifiersConfirmed).toBe(false);
+
+      orch.setAutoPlay(ROOM, true);
+      const until = Date.now() + 5_000;
+      while (!lastState()!.qualifiersConfirmed) {
+        if (Date.now() > until) throw new Error('タイムアウト: 決勝進出者の確定');
+        await new Promise(r => setTimeout(r, 20));
+      }
+      orch.setAutoPlay(ROOM, false);   // 決勝の対戦が始まる前に止める
+
+      expect(lastState()!.qualifiersConfirmed).toBe(true);
+      expect(lastState()!.autoPlay.stoppedReason).toBeNull();
+    });
+
+    it('予選の試合は確定前でも準備できる (確定は決勝の手前の関門)', async () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      await expect(orch.armMatch(ROOM, 'G1-D1M1')).resolves.toBeUndefined();
+    });
+
+    it('予選をやり直すと確定も外れる', () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      finishGroups();
+      orch.confirmQualifiers(ROOM, true);
+
+      orch.reopenMatch(ROOM, 'G1-D1M1', true);
+      // 予選が終わっていない状態では確定は意味を持たない (payload で false に倒す)
+      expect(lastState()!.qualifiersConfirmed).toBe(false);
+
+      // やり直した試合を入れ直せば、また確定できる
+      orch.setWalkover(ROOM, 'G1-D1M1', 0);
+      expect(lastState()!.qualifiersConfirmed).toBe(false);
+      orch.confirmQualifiers(ROOM, true);
+      expect(lastState()!.qualifiersConfirmed).toBe(true);
+    });
+
+    it('確定は取り消せる', () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      finishGroups();
+      orch.confirmQualifiers(ROOM, true);
+      orch.confirmQualifiers(ROOM, false);
+      expect(lastState()!.qualifiersConfirmed).toBe(false);
+    });
+
+    it('観戦画面の表示を切り替えられる (既定は進行に追従)', () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      // まだ1試合もしていないのでオープニングから
+      expect(lastState()!.displayView).toBe('opening');
+
+      orch.setDisplayView(ROOM, 'bracket');
+      expect(lastState()!.displayView).toBe('bracket');
+
+      // 予選の試合を進めても運営の指定は残る (勝手に戻らない)
+      orch.setWalkover(ROOM, 'G1-D1M1', 0);
+      expect(lastState()!.displayView).toBe('bracket');
+
+      orch.setDisplayView(ROOM, 'auto');
+      expect(lastState()!.displayView).toBe('auto');
+
+      // 予選リーグ表で出すリーグ。実在するリーグだけ指定できる (既定は進行に追従)
+      expect(lastState()!.groupView).toBe('auto');
+      orch.setGroupView(ROOM, 1);
+      expect(lastState()!.groupView).toBe(1);
+      expect(() => orch.setGroupView(ROOM, 99)).toThrow(TournamentError);
+      orch.setGroupView(ROOM, 'all');
+      expect(lastState()!.groupView).toBe('all');
+      // displayView とは別軸
+      expect(lastState()!.displayView).toBe('auto');
+
+      // 予選のある形式は、決勝進出者の一覧も出せる
+      orch.setDisplayView(ROOM, 'qualifiers');
+      expect(lastState()!.displayView).toBe('qualifiers');
+    });
+
+    it('予選の節にはマップを個別指定できない', () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+
+      expect(() => orch.setStageMap(ROOM, 0, 'some-map')).toThrow(TournamentError);
+      // 決勝トーナメントの回戦は指定できる (index は予選ぶんを含めた通し番号)
+      const bracketStage = lastState()!.stageLabels.findIndex(l => l === '準決勝');
+      expect(() => orch.setStageMap(ROOM, bracketStage, null)).not.toThrow();
+    });
+
+    it('予選と決勝で別々の doubleMode を選べる', async () => {
+      writeCup(groupCup({
+        match: { doubleMode: true },
+        stage: { groupCount: 2, advancePerGroup: 2, qualifyingDoubleMode: false },
+      }));
+      orch.bind(ROOM, CUP);
+
+      await orch.armMatch(ROOM, 'G1-D1M1');
+      expect(rm.getRoom(ROOM)!.manager.getStatus().doubleMode).toBe(false);
+
+      finishGroups();
+      orch.confirmQualifiers(ROOM, true);
+      await orch.armMatch(ROOM, 'SF1');
+      expect(rm.getRoom(ROOM)!.manager.getStatus().doubleMode).toBe(true);
+    });
+
+    it('同じリーグの異なる対戦カードを連続 arm すると、初回だけランダム生成し以後は同じマップを使い回す', async () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      const manager = rm.getRoom(ROOM)!.manager;
+      const [m1, m2] = lastState()!.matches.filter(m => m.group === 0);
+      expect(m1).toBeDefined();
+      expect(m2).toBeDefined();
+
+      const genSpy = vi.spyOn(manager, 'generateRandomMap');
+      await orch.armMatch(ROOM, m1!.id);
+      expect(genSpy).toHaveBeenCalledTimes(1);
+      const decidedMapId = manager.getStatus().mapSource.catalogId;
+      orch.setWalkover(ROOM, m1!.id, 0);
+
+      const loadSpy = vi.spyOn(manager, 'loadMap');
+      await orch.armMatch(ROOM, m2!.id);
+      expect(genSpy).toHaveBeenCalledTimes(1); // 2回目は生成し直さない
+      expect(loadSpy).toHaveBeenLastCalledWith(decidedMapId);
+      vi.restoreAllMocks();
+    });
+
+    it('既定 (リーグごとの指定なし) では別リーグの試合でも同じ自動生成マップを使う', async () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      const manager = rm.getRoom(ROOM)!.manager;
+      const g0 = lastState()!.matches.find(m => m.group === 0)!;
+      const g1 = lastState()!.matches.find(m => m.group === 1)!;
+
+      await orch.armMatch(ROOM, g0.id);
+      const decidedMapId = manager.getStatus().mapSource.catalogId;
+      orch.setWalkover(ROOM, g0.id, 0);
+
+      const genSpy = vi.spyOn(manager, 'generateRandomMap');
+      await orch.armMatch(ROOM, g1.id);
+      expect(genSpy).not.toHaveBeenCalled(); // 別リーグでも生成し直さず、共通のマップを使う
+      expect(manager.getStatus().mapSource.catalogId).toBe(decidedMapId);
+      vi.restoreAllMocks();
+    });
+
+    it('リーグごとに groupMaps で "random" を指定すると、そのリーグだけ別のマップになる', async () => {
+      writeCup(groupCup({ stage: { groupCount: 2, advancePerGroup: 2, groupMaps: ['random'] } }));
+      orch.bind(ROOM, CUP);
+      const manager = rm.getRoom(ROOM)!.manager;
+      const g0 = lastState()!.matches.find(m => m.group === 0)!;
+      const g1 = lastState()!.matches.find(m => m.group === 1)!;
+
+      await orch.armMatch(ROOM, g0.id);
+      const g0MapId = manager.getStatus().mapSource.catalogId;
+      orch.setWalkover(ROOM, g0.id, 0);
+
+      await orch.armMatch(ROOM, g1.id);
+      const g1MapId = manager.getStatus().mapSource.catalogId;
+
+      expect(g0MapId).not.toBe(g1MapId);
+    });
+
+    it('予選リーグの試合はやり直すときにマップを個別指定できない', () => {
+      writeCup(groupCup());
+      orch.bind(ROOM, CUP);
+      const g0 = lastState()!.matches.find(m => m.group === 0)!;
+      orch.setWalkover(ROOM, g0.id, 0);
+
+      expect(() => orch.discardResult(ROOM, g0.id, 'some-other-map')).toThrow(TournamentError);
+      expect(() => orch.discardResult(ROOM, g0.id)).not.toThrow();
     });
   });
 
