@@ -59,7 +59,7 @@ function input(over: Partial<AutoPlayInput> = {}): AutoPlayInput {
     loop:                false,
     announce:            false,
     tieBreak:            'pause',
-    // 既定は主レーン1本 = 1試合ずつ順に実行する状態
+    // 既定は「並列実行していない主レーン1本」= 1試合ずつ順に実行する状態
     otherArmedIds:       [],
     primary:             true,
     ...over,

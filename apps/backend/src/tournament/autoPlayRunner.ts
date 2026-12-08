@@ -30,7 +30,8 @@ export interface AutoPlayEnv extends CommandEnv {
 }
 
 /**
- * 今の状態から次の一手を予約する。予約はレーンごとに持つ。
+ * 今の状態から次の一手を予約する。**レーンごとに独立して予約する** — 並列実行中は
+ * それぞれのレーンが自分の対戦を自分のペースで進めるため。
  */
 export function scheduleNext(env: AutoPlayEnv, b: Binding): void {
   for (const lane of b.lanes) scheduleLane(env, b, lane);
@@ -157,7 +158,8 @@ async function restart(env: AutoPlayEnv, b: Binding): Promise<void> {
   saveState(state);
   for (const lane of b.lanes) lane.armedMatchId = null;
 
-  // 盤面と割り当てをセットアップへ戻す (bind 直後と同じ見た目にする)
+  // 盤面と割り当てをセットアップへ戻す (bind 直後と同じ見た目にする)。
+  // 副レーンも戻さないと、前回の対戦の盤面が分割画面に残り続ける
   const firstMap = mapForStage(b.loaded, 0);
   for (const lane of b.lanes) {
     const manager = managerOf(env, lane.roomId);

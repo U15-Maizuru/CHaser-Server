@@ -2,7 +2,7 @@ import type {
   AppConfig, ClientType, MatchRules, ProcessConfig, ResolvedParticipant, TournamentMatch,
 } from '@u15/ws-types';
 import {
-  blockedByQualifiers, connectsByApp, connectsByTcp, doubleModeFor, groupLabel, groupStageCount, hasBracket,
+  blockedByQualifiers, canRunInSideLane, connectsByApp, connectsByTcp, doubleModeFor, groupLabel, groupStageCount, hasBracket,
   isConsolationMatch, isKnockoutMatch, isLeaguePointsMatch, resetsOnArm,
 } from '@u15/ws-types';
 import { buildProcessConfig } from '../game/processConfig.js';
@@ -65,7 +65,9 @@ export async function armMatch(
 
   // スロットへ触る前に両者ぶんを解決しておく。片方だけ割り当ててから失敗すると
   // COOL だけ準備完了・HOT は未選択という中途半端な状態が残ってしまう。
-  // libPath はそのレーンの部屋で組む (規約が server/rooms/<roomId>/libs/<cool|hot>)
+  //
+  // **libPath はそのレーンの部屋で組む。** 規約が server/rooms/<roomId>/libs/<cool|hot> なので、
+  // 主レーンの部屋で組むと、並列に走る対戦どうしが同じライブラリ置き場を奪い合う
   const rules   = b.loaded.def.match;
   const codeOf  = (id: string) => b.loaded.def.participants.find(p => p.id === id)?.code;
   const configs = [
@@ -76,6 +78,21 @@ export async function armMatch(
   const manager = managerOf(env, lane.roomId);
   if (!manager) throw new TournamentError('ルームが見つかりません');
 
+  // **副レーンの進む速さを主レーンに揃える。**
+  //
+  // ターン表示時間と TCP タイムアウトはコントロール窓が自分の部屋へ一方的に送る設定で、
+  // コントロール窓は主レーンの部屋にしか開かない。揃えないと副レーンだけ既定値
+  // (500ms/ターン) で走り、同じ画面に並んだ対戦の進みがレーンごとにばらばらに見える。
+  //
+  // レーンを作るときではなく **arm のたびに引き直す** — 運営が対戦の合間に設定を
+  // 変えても、次の試合から効くようにするため
+  if (!lane.primary) {
+    const primary = managerOf(env, b.roomId);
+    if (primary) {
+      manager.setTurnDelay(primary.turnDelayMs);
+      manager.setTcpTimeout(primary.tcpTimeoutMs);
+    }
+  }
 
   manager.setDemoMode(false);
   manager.setRepeatMode(false);
@@ -110,21 +127,37 @@ export async function armMatch(
 }
 
 /**
- * その試合を流すレーンを決める。既に抱えている試合ならそのレーン (再 arm は同じ場所で
- * 行う)、そうでなければ空いている主レーン。
+ * その試合を流すレーンを決める。
+ *
+ * - 既にどこかのレーンが抱えている試合なら、そのレーン (再 arm は同じ場所で行う)
+ * - **副レーンで実施できない試合 (決勝トーナメント等) は、他のレーンが全部空いている
+ *   ときだけ主レーンで行う。** 主戦場は単独で行う、という決まり
+ * - それ以外は空いているレーンを主レーンから順に
  */
 export function pickLaneFor(b: Binding, matchId: string): Lane {
-  const held = laneOfMatch(b, matchId);
+  const match = requireMatch(b, matchId);
+  const held  = laneOfMatch(b, matchId);
   if (held) return held;
-  const lane = primaryLane(b);
-  if (lane.armedMatchId !== null) {
-    throw new TournamentError('別の試合が準備中です。先にそちらを終えるか取り消してください');
+
+  const busy = '別の試合が準備中です。先にそちらを終えるか取り消してください';
+
+  if (!canRunInSideLane(b.loaded.def.stage.format, match)) {
+    if (b.lanes.some(l => l.armedMatchId !== null)) throw new TournamentError(busy);
+    return primaryLane(b);
   }
-  return lane;
+
+  const idle = b.lanes.find(l => l.armedMatchId === null);
+  if (!idle) {
+    throw new TournamentError(b.lanes.length === 1
+      ? busy
+      : '空いているレーンがありません。先にどれかの試合を終えてください');
+  }
+  return idle;
 }
 
 /**
- * 準備を取り消して ready に戻す。matchId を省略すると準備中の試合を取り消す。
+ * 準備を取り消して ready に戻す。matchId を省略すると準備中のレーンをすべて取り消す
+ * (運営が並列実行をまとめて畳むときの操作)。
  */
 export function cancelArm(env: CommandEnv, b: Binding, matchId?: string): void {
   const target = matchId ? laneOfMatch(b, matchId) : undefined;
@@ -165,6 +198,10 @@ function applyMapTo(env: CommandEnv, b: Binding, lane: Lane, match: TournamentMa
  * 総当たり試合用のランダムマップを決める。既に決定済みならその catalogId を返すだけ。
  * 未決定なら生成してライブラリへ保存し、以後同じリーグ (または大会全体) の全試合が
  * 同じ catalogId を使うよう `state.decisions.decidedRoundRobinMaps` に固定する。
+ *
+ * `canRunInSideLane` は league/予選リーグの総当たり試合を対象にしないため
+ * (`isLeaguePointsMatch` が true の試合は常に主レーンで1試合ずつ進む)、
+ * 「無ければ生成して保存」を複数レーンが同時に行う競合は起きない。
  */
 function resolveRandomRoundRobinMap(
   b: Binding, manager: ServerManager | undefined, decisionKey: string, match: TournamentMatch,
@@ -191,6 +228,8 @@ function resolveRandomRoundRobinMap(
 /**
  * 準備済みの試合のうち target に当たるものへ、その場でマップを反映し直す。
  *
+ * **レーンを1つに絞らず、当たったレーンすべてに効かせる。** BOT対戦予選は全参加者が
+ * 同じマップで戦うのが形式の根拠なので、並列実行中に片方のレーンだけ変えると条件が崩れる。
  * 1ゲームでも消化していると RoundController.canEditMap が塞ぐため、その試合は次の arm に任せる
  * (status が 'armed' の間だけが対象)。
  */

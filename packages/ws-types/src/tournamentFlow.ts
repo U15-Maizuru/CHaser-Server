@@ -79,11 +79,16 @@ export interface NextReadyOptions {
 }
 
 /**
- * 次に実施すべき試合を、実施順に最大 count 件。
+ * 次に実施すべき試合を、実施順に最大 count 件。**並列レーンへ配るための一般化。**
  *
  * 並べ方は `nextReadyMatch` と同じ (回戦順 → 消化試合数の少ない人がいるカード →
  * 実施順)。実施順の定義は `compareByPlayOrder` の1箇所だけ、という決まりを保つため、
  * ここも並べ替えを自前で書かずにそれを通す。
+ *
+ * **「同じ参加者が2レーンに同時に出ない」ようなフィルタは掛けていない。** 対戦プログラムは
+ * 試合ごとに spawn される (ProcessClient) ので同じ人のプログラムが同時に何個動いても
+ * 構わないうえ、BOT対戦予選は**全試合に同じ BOT が出る**ので、そのフィルタを足すと
+ * 並列数が常に1になって機能そのものが消える。良かれと思って足さないこと。
  */
 export function nextReadyMatches(
   matches: TournamentMatch[], count: number, opts: NextReadyOptions = {},
@@ -109,6 +114,21 @@ export function nextReadyMatches(
 }
 
 /**
+ * その試合を副レーン (主レーン以外) で実施してよいか。
+ *
+ * **BOT対戦予選の予選試合だけ。** 全参加者が同一BOT・同一マップと1試合ずつ戦う形式なので
+ * 試合の間に依存が無く、実施順にも意味が無い — 並列にしても測っている条件が変わらない、
+ * というのが並列実行を許す唯一の根拠。決勝トーナメントは勝ち上がりの依存を持ち、
+ * 観客が見る主戦場でもあるので、必ず主レーンで1試合ずつ行う。
+ *
+ * 予選リーグ (`group-then-bracket`) を含めていないのは、同じ節の中なら参加者は重ならない
+ * ものの、リーグ表の見せ方 (どの試合を強調するか) が未検討なため。足すならそちらも一緒に。
+ */
+export function canRunInSideLane(format: TournamentFormat, m: TournamentMatch): boolean {
+  return hasBotStage(format) && m.group !== undefined;
+}
+
+/**
  * 勝ち上がりの試合か (= 勝者不在のまま確定できない試合か)。
  *
  * 形式**と**試合の両方を見る:
@@ -126,6 +146,10 @@ export function isKnockoutMatch(format: TournamentFormat, m: TournamentMatch): b
  * `league` は常に対象、`group-then-bracket` は予選の試合 (group を持つ) だけが対象。
  * `bot-then-bracket` の予選は対象外 — 合計ポイントそのもので順位を付ける別形式で、
  * 「全参加者が同じマップ」は `validateBotStage` が定義の時点で必須にしている。
+ *
+ * この述語が true の試合は `canRunInSideLane` が false になる (BOT対戦予選しか
+ * 副レーンに流れない) ので、リーグ単位でマップを1回だけ決めて使い回す処理に競合の
+ * 心配は無い。
  */
 export function isLeaguePointsMatch(format: TournamentFormat, m: TournamentMatch): boolean {
   return format === 'league' || (format === 'group-then-bracket' && m.group !== undefined);
@@ -205,7 +229,8 @@ export type OperatorAction =
 /**
  * いずれかのレーンが抱えている試合 id。
  *
- * レーンは大会を bind したルーム1本なので 0〜1個。
+ * `armedMatchId` は主レーンのぶんしか指さないので、「今どれが走っているか」を
+ * 知りたいところはこちらを使う。並列実行していなければ 0〜1個。
  */
 export function armedLaneMatchIds(state: TournamentStatePayload): Set<string> {
   return new Set(
@@ -215,6 +240,8 @@ export function armedLaneMatchIds(state: TournamentStatePayload): Set<string> {
 
 export function nextOperatorAction(state: TournamentStatePayload): OperatorAction {
   const format = state.stage.format;
+  // 並列実行中は主レーンだけを見ても足りない。準備済みの判定も、次の試合の候補から
+  // 外すのも、全レーンぶんで見る (レーンが1本なら、主レーンだけを見るのと同じ結果になる)
   const armedIds = armedLaneMatchIds(state);
 
   // ① 確定待ちが最優先。ここを飛ばすと次の試合を準備してしまう

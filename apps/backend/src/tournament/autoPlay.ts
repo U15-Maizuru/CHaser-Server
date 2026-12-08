@@ -5,7 +5,7 @@ import type {
   TournamentMatch,
 } from '@u15/ws-types';
 import {
-  hasQualifying, isKnockoutMatch, nextReadyMatches,
+  canRunInSideLane, hasQualifying, isKnockoutMatch, nextReadyMatches,
 } from '@u15/ws-types';
 
 // オートプレイ (自動進行) の「次の一手」を決める純関数。
@@ -80,9 +80,16 @@ export interface AutoPlayInput {
   announce:            boolean;
   /** 勝ち上がりの同点で止まるか、抽選で決めて続けるか */
   tieBreak:            AutoPlayTieBreak;
-  /** **このレーン以外**が実行中の試合。準備の候補から外し、その結果の確定もそのレーンに任せる */
+  /**
+   * **このレーン以外**が実行中の試合。準備の候補から外し、その結果の確定もそのレーンに任せる。
+   * 並列実行していなければ空配列
+   */
   otherArmedIds:       readonly string[];
-  /** 主レーンか。**大会全体に効く一手 (決勝進出者の確定・アナウンス・デモの作り直し) は主レーンだけが出す** */
+  /**
+   * 主レーンか。**大会全体に効く一手は主レーンだけが出す** — 決勝進出者の確定・
+   * 観戦画面へのアナウンス・デモの作り直しがそれで、副レーンも出すと同じ操作が並列数ぶん飛ぶ。
+   * 並列実行していなければ常に true
+   */
   primary:             boolean;
 }
 
@@ -112,8 +119,10 @@ export function delayFor(kind: AutoPlayAction['kind'], delays: AutoPlayDelaysMs)
  */
 export function nextAutoPlayAction(i: AutoPlayInput): AutoPlayAction | null {
   // ① 結果の確定待ちが最優先。ここを飛ばすと次の試合を準備してしまう。
-  // **自分のレーンが抱えている試合**と、どのレーンも抱えていない確定待ち (前回の運営が
-  // 中断して残ったものなど) を拾う — 誰も拾わないとそこで止まる
+  //
+  // 並列実行中は**自分のレーンが抱えている試合だけ**を確定する。他のレーンのぶんを横から
+  // 取ると、同じ試合に確定が二重に飛ぶ。ただし、どのレーンも抱えていない確定待ち
+  // (前回の運営が中断して残ったものなど) は主レーンが拾う — 誰も拾わないとそこで止まる
   const awaiting = i.matches.find(m => m.status === 'awaiting_confirm' && (
     m.id === i.armedMatchId || (i.primary && !i.otherArmedIds.includes(m.id))
   ));
@@ -161,7 +170,16 @@ export function nextAutoPlayAction(i: AutoPlayInput): AutoPlayAction | null {
   //    出したあとは status.announcement.visible が立つのでここを素通りし、次の呼び出しで
   //    arm に落ちる (armMatch がアナウンスを消すので、次の試合ではまた出る)。
   //    **文面が空なら挟まない** — 真っ白な画面を数秒出すだけになるため
-  const next = nextReadyMatches(i.matches, 1, { busyIds: new Set(i.otherArmedIds) })[0];
+  //
+  //    並列実行中は、他のレーンが実行中の試合を候補から外す。副レーンへ流せるのは
+  //    BOT対戦予選の予選だけで、それ以外 (決勝トーナメント) は他のレーンが全部空いて
+  //    いるときにだけ主レーンが取る — 主戦場は単独で行う、という pickLaneFor と同じ決まり
+  const next = nextReadyMatches(i.matches, 1, {
+    busyIds: new Set(i.otherArmedIds),
+    canRun:  m => canRunInSideLane(i.format, m)
+      ? true
+      : i.primary && i.otherArmedIds.length === 0,
+  })[0];
   if (next) {
     // アナウンスは観戦画面に1つしか無いので主レーンだけが出す
     const st = i.status.announcement;

@@ -73,7 +73,8 @@ export function BotStageBoard({
 
   // **順位表に載るのは「確定済み」だけ** (standings.played は確定した試合しか数えない)。
   // 対戦が終わってから運営が確定するまでの間、その人を「—」(未実施) に戻さないための集合を
-  // 別に持つ
+  // 別に持つ — 並列実行では3〜4人ぶんが同時にこの状態になるので、無いと画面が
+  // 「まだ誰も戦っていない」ように見える
   const done    = new Set(standings.filter(s => s.played > 0).map(s => s.participantId));
   const pending = new Set(
     qualifying.filter(m => m.status === 'awaiting_confirm')
@@ -81,7 +82,8 @@ export function BotStageBoard({
       .filter((id): id is string => id !== null),
   );
 
-  // 準備中・対戦中の試合に「対戦」印を付ける
+  // 同時に走っている試合すべてに「対戦」印を付ける。**armedMatchId は主レーンのぶんしか
+  // 指さない**ので、並列実行中にそれだけを見ると3試合走っていても1人にしか印が付かない
   const runningIds = armedLaneMatchIds(state);
 
   // ── エントリーリスト ──
