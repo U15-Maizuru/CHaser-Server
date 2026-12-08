@@ -1,0 +1,38 @@
+# Node.js / TypeScript
+node_modules/
+dist/
+*.tsbuildinfo
+
+# ビルド成果物
+apps/electron/release/
+apps/electron/vendor/
+
+# 実行時生成データ (部屋・マップ等の保存先)
+apps/backend/server/
+apps/electron/server/
+# リポジトリ直下から起動した場合 (E2E テスト等) の生成先
+/server/
+
+# E2E テストの実行時生成物
+test-screenshots/
+
+# ログ
+*.log
+game.log
+
+# 環境変数
+.env
+.env.*
+
+# Claude Code (memory / settings は除外、.claude/skills/ だけ追跡)
+.claude/memory/
+.claude/plans/
+.claude/settings.json
+.claude/settings.local.json
+.claude/*.json
+
+# Editor
+*.un~
+*.code-workspace
+.vscode/
+.DS_Store
