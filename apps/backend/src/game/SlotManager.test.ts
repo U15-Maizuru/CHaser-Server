@@ -82,6 +82,20 @@ describe('SlotManager のスロット状態', () => {
     expect(slotsOf(sm)[0].processConfig).toBeUndefined();
   });
 
+  it('デモCPU は即 ready になる。観戦画面に性格を出さないよう、選手名はどちらも「デモ」', async () => {
+    sm = makeSlotManager();
+    await sm.setClientType(0, 'demo-careful');
+    await sm.setClientType(1, 'demo-bold');
+
+    const [s0, s1] = sm.getStatuses();
+    expect([s0.state, s1.state]).toEqual(['ready', 'ready']);
+    expect([s0.type, s1.type]).toEqual(['demo-careful', 'demo-bold']);
+    expect([s0.name, s1.name]).toEqual(['デモ', 'デモ']);
+    expect(s0.ip).toBe('ローカル');
+    const clients = sm.buildClients();
+    expect(clients.map(c => c.name)).toEqual(['デモ', 'デモ']);
+  });
+
   it('manual にすると即 ready になり、名前と接続元が 手動操作 / ローカルになる', async () => {
     sm = makeSlotManager();
     await sm.setClientType(1, 'manual');

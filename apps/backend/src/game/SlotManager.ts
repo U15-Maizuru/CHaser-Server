@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { TcpClient } from '../network/TcpClient.js';
 import { ComClient } from '../clients/ComClient.js';
+import { DemoClient } from '../clients/DemoClient.js';
 import { ProcessClient } from '../clients/ProcessClient.js';
 import { ManualClient } from '../clients/ManualClient.js';
 import type { BaseClient } from '../network/BaseClient.js';
@@ -20,6 +21,8 @@ const DEFAULT_TYPE: ClientType = 'process';
 const LOCAL_CLIENT_LABEL: Partial<Record<ClientType, { name: string; ip: string }>> = {
   cpu:    { name: ComClient.DISPLAY_NAME,    ip: ComClient.DISPLAY_IP },
   manual: { name: ManualClient.DISPLAY_NAME, ip: ManualClient.DISPLAY_IP },
+  'demo-careful': { name: DemoClient.DISPLAY_NAME, ip: DemoClient.DISPLAY_IP },
+  'demo-bold':    { name: DemoClient.DISPLAY_NAME, ip: DemoClient.DISPLAY_IP },
 };
 
 interface SlotInfo {
@@ -149,6 +152,11 @@ export class SlotManager extends EventEmitter {
         com.startup();
         return com;
       }
+      if (slot.type === 'demo-careful' || slot.type === 'demo-bold') {
+        const demo = new DemoClient(i as 0 | 1, slot.type === 'demo-careful' ? 'careful' : 'bold');
+        demo.startup();
+        return demo;
+      }
       if (slot.type === 'manual') {
         const mc = new ManualClient(i as 0 | 1);
         mc.startup();
@@ -175,7 +183,7 @@ export class SlotManager extends EventEmitter {
   private async startListening(slot: 0 | 1): Promise<void> {
     const info = this.slots[slot];
 
-    // cpu / manual は接続を待たない (setClientType でも同じ扱いをする)
+    // cpu / デモCPU / manual は接続を待たない (setClientType でも同じ扱いをする)
     if (markLocalReady(info)) {
       this.emitChange();
       return;
@@ -276,7 +284,7 @@ function disconnect(info: SlotInfo): void {
 }
 
 /**
- * cpu / manual なら接続を待たずに ready にして true を返す。
+ * cpu / デモCPU / manual なら接続を待たずに ready にして true を返す。
  * それ以外の型なら何もせず false (呼び出し側が listening を張る)。
  */
 function markLocalReady(info: SlotInfo): boolean {

@@ -33,6 +33,9 @@ const TYPE_LABELS: { type: ClientType; label: string }[] = [
   { type: 'tcp',     label: 'TCP接続'   },
   { type: 'cpu',     label: 'CPU'        },
   { type: 'manual',  label: '手動操作'  },
+  // 大会の前に見せるデモ対戦用。COOL と HOT に別々の性格を置くと違う動きを見せられる
+  { type: 'demo-careful', label: 'デモ (慎重派)' },
+  { type: 'demo-bold',    label: 'デモ (積極派)' },
 ];
 
 export function TeamSetupPanel({ slot, label, color, bgColor, darkColor, info, localIP, httpBase, roomId, onSetType, onDeleteProgram, onOpenLibraryManager }: Props) {
