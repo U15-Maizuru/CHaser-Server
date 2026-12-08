@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { REPLAY_INACTIVE } from '@u15/ws-types';
 import { useWsConnection } from './useWsConnection';
 import type {
+  AnnouncementState,
   AppConfig,
   ClientType,
   DisplayPrefs,
@@ -14,9 +15,48 @@ import type {
   ReplaySpeed,
   ReplayStatePayload,
   ServerStatusPayload,
+  AutoPlayTieBreak,
+  TournamentBracketView,
+  TournamentDisplayView,
+  TournamentStatePayload,
   TurnStartPayload,
   WsMessage,
 } from '@u15/ws-types';
+
+/** 大会運営の操作。サーバーが受け付けなければ error メッセージで理由が返る */
+export interface TournamentCommands {
+  bind:     (tournamentId: string) => void;
+  unbind:   () => void;
+  arm:      (matchId: string) => void;
+  confirm:  (matchId: string, winnerSide?: 0 | 1, note?: string) => void;
+  /** 同点の結果を「この結果で確定」でいったん認める (勝者は決めない — TournamentMatch.tieAcknowledged を立てるだけ) */
+  acknowledgeTie: (matchId: string) => void;
+  discard:  (matchId: string, rematchMapCatalogId?: string) => void;
+  reopen:   (matchId: string, cascade?: boolean) => void;
+  walkover: (matchId: string, winnerSide: 0 | 1 | null) => void;
+  assignProgram: (participantId: string, catalogId: string | null) => void;
+  /** 回戦ごとのマップ差し替え。null は「大会の設定に従う」 */
+  setStageMap: (stage: number, mapCatalogId: string | null) => void;
+  /** 3位決定戦だけのマップ差し替え。決勝と同じ回戦を共有するため別に持つ。null は「決勝と同じ」 */
+  setMatchMap: (matchId: string, mapCatalogId: string | null) => void;
+  /** 先攻・後攻の入れ替え。ready の試合だけに効く (armMatch を押す前まで) */
+  swapSides: (matchId: string) => void;
+  /** 観戦画面に出すものの切り替え (運営席の表示とは連動しない) */
+  setDisplayView: (view: TournamentDisplayView) => void;
+  /** オープニングの静止画から演出を流す (流したあとなら頭から流し直す) */
+  playOpening: () => void;
+  setBracketView: (view: TournamentBracketView) => void;
+  /**
+   * 自動進行の切り替え。`loop` / `announce` を省略するとサーバー側の今の設定を保つ
+   * (「自動で進める」「繰り返す」「アナウンスを挟む」を別々のボタンにしても互いを巻き戻さない)
+   */
+  setAutoPlay: (
+    enabled: boolean, loop?: boolean, announce?: boolean, tieBreak?: AutoPlayTieBreak,
+  ) => void;
+  /** 準備を取り消す (開始前の試合)。matchId を省くと準備中の試合を */
+  cancelArm:  (matchId?: string) => void;
+  rescan:   () => void;
+}
 
 /** リプレイの操作。再生位置の持ち主はバックエンド (観戦画面の盤面もそこから届く) */
 export interface ReplayCommands {
@@ -39,13 +79,16 @@ export interface GameStateHook {
   serverStatus: ServerStatusPayload | null;
   isConnected:  boolean;
   manualRequest: { slot: 0 | 1; aroundData: number[] } | null;
+  /** この部屋で運営中の大会。紐付いていなければ null */
+  tournamentState: TournamentStatePayload | null;
   /** サーバーが操作を断った理由 (表示したら clearError で消す) */
   lastError:    string | null;
   clearError:   () => void;
   // Commands
   setClient:        (slot: 0 | 1, type: ClientType, catalogId?: string, appConfig?: AppConfig) => void;
   /**
-   * 参加コードの一覧 (全ルーム共通) と、その発行・取り消し
+   * 参加コードの一覧 (全ルーム共通。練習会のコードと、保存してある大会の参加者のコード) と、
+   * 練習会のコードの操作 (大会の参加者のコードは大会データの中にあり、保存すると付く)
    */
   participantCodes: ParticipantCodeStatus[];
   issueParticipantCodes:  (names: string[]) => void;
@@ -70,6 +113,9 @@ export interface GameStateHook {
   setMapParams:     (params: MapParams) => void;
   loadMapData:      (data: InlineMapData) => void;
   previewMap:       (mapId: string | null) => void;
+  /** 観戦画面に出す運営アナウンス。差分で送る (文面だけ・表示だけ、どちらも直せる) */
+  setAnnouncement:  (patch: Partial<AnnouncementState>) => void;
+  tournament:       TournamentCommands;
   replayCommands:   ReplayCommands;
 }
 
@@ -79,6 +125,7 @@ export function useGameState(wsUrl: string, roomId: string): GameStateHook {
   const [gameEnd,       setGameEnd]       = useState<GameEndPayload      | null>(null);
   const [serverStatus,  setServerStatus]  = useState<ServerStatusPayload | null>(null);
   const [manualRequest, setManualRequest] = useState<{ slot: 0 | 1; aroundData: number[] } | null>(null);
+  const [tournamentState, setTournamentState] = useState<TournamentStatePayload | null>(null);
   const [lastError,     setLastError]     = useState<string | null>(null);
   const [replay,        setReplay]        = useState<ReplayStatePayload>(REPLAY_INACTIVE);
   const [participantCodes, setParticipantCodes] = useState<ParticipantCodeStatus[]>([]);
@@ -97,9 +144,15 @@ export function useGameState(wsUrl: string, roomId: string): GameStateHook {
       case 'room_list':
       case 'room_created':
         break;
-      // 操作が断られた理由などが届く (黙って消さず UI に見せる)
+      // 大会運営の操作が断られた理由などが届く (黙って消さず UI に見せる)
       case 'error':
         setLastError(msg.payload.message);
+        break;
+      case 'tournament_state':
+        setTournamentState(msg.payload);
+        // 状態の更新は必ず成功した操作の結果として届く (失敗は 'error' だけで tournament_state
+        // は届かない)。前の操作の失敗理由を出しっぱなしにしないよう、ここで消してよい
+        setLastError(null);
         break;
       case 'server_status':
         setServerStatus(msg.payload);
@@ -148,6 +201,7 @@ export function useGameState(wsUrl: string, roomId: string): GameStateHook {
     serverStatus,
     isConnected,
     manualRequest,
+    tournamentState,
     lastError,
     clearError:       ()                           => setLastError(null),
     setClient:        (slot, type, catalogId, appConfig) => send({ type: 'set_client', payload: { slot, clientType: type, catalogId, appConfig } }),
@@ -174,6 +228,7 @@ export function useGameState(wsUrl: string, roomId: string): GameStateHook {
     setMapParams:     (params)                     => send({ type: 'set_map_params',    payload: params }),
     loadMapData:      (data)                       => send({ type: 'load_map_data',     payload: data }),
     previewMap:       (mapId)                      => send({ type: 'preview_map',       payload: { mapId } }),
+    setAnnouncement:  (patch)                      => send({ type: 'set_announcement',  payload: patch }),
     replayCommands: {
       load:     (file)  => send({ type: 'replay_load',      payload: { file } }),
       play:     ()      => send({ type: 'replay_play' }),
@@ -182,6 +237,35 @@ export function useGameState(wsUrl: string, roomId: string): GameStateHook {
       seek:     (index) => send({ type: 'replay_seek',      payload: { index } }),
       setSpeed: (speed) => send({ type: 'replay_set_speed', payload: { speed } }),
       close:    ()      => send({ type: 'replay_close' }),
+    },
+    tournament: {
+      bind:     (tournamentId)        => send({ type: 'tournament_bind',           payload: { tournamentId } }),
+      unbind:   ()                    => send({ type: 'tournament_unbind' }),
+      arm:      (matchId)             => send({ type: 'tournament_arm_match',      payload: { matchId } }),
+      confirm:  (matchId, winnerSide, note) =>
+        send({ type: 'tournament_confirm_result', payload: { matchId, winnerSide, note } }),
+      acknowledgeTie: (matchId) =>
+        send({ type: 'tournament_acknowledge_tie', payload: { matchId } }),
+      discard:  (matchId, rematchMapCatalogId) =>
+        send({ type: 'tournament_discard_result', payload: { matchId, rematchMapCatalogId } }),
+      reopen:   (matchId, cascade)    => send({ type: 'tournament_reopen_match',   payload: { matchId, cascade } }),
+      walkover: (matchId, winnerSide) => send({ type: 'tournament_set_walkover',   payload: { matchId, winnerSide } }),
+      assignProgram: (participantId, catalogId) =>
+        send({ type: 'tournament_assign_program', payload: { participantId, catalogId } }),
+      setStageMap: (stage, mapCatalogId) =>
+        send({ type: 'tournament_set_stage_map', payload: { stage, mapCatalogId } }),
+      setMatchMap: (matchId, mapCatalogId) =>
+        send({ type: 'tournament_set_match_map', payload: { matchId, mapCatalogId } }),
+      swapSides: (matchId) => send({ type: 'tournament_swap_sides', payload: { matchId } }),
+      setDisplayView: (view) =>
+        send({ type: 'tournament_set_display_view', payload: { view } }),
+      playOpening: () => send({ type: 'tournament_play_opening' }),
+      setBracketView: (view) =>
+        send({ type: 'tournament_set_bracket_view', payload: { view } }),
+      setAutoPlay: (enabled, loop, announce, tieBreak) =>
+        send({ type: 'tournament_set_auto_play', payload: { enabled, loop, announce, tieBreak } }),
+      cancelArm:  (matchId)           => send({ type: 'tournament_cancel_arm', payload: matchId ? { matchId } : {} }),
+      rescan:   ()                    => send({ type: 'tournament_rescan' }),
     },
   };
 }

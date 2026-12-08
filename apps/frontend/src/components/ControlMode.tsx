@@ -12,7 +12,7 @@ import { useControlServerSync } from '../hooks/useControlServerSync';
 import {
   downloadMapFile, deleteMusicFile, deleteSoundFile, fetchCurrentMap, saveMapToLibrary, uploadMusic, uploadSound,
 } from '../lib/api';
-import { openMapEditorWindow, openReplayWindow } from '../lib/appWindows';
+import { openMapEditorWindow, openReplayWindow, openTournamentWindow } from '../lib/appWindows';
 import { participantAddress } from '../lib/participantCodePrint';
 import { Splash } from '../ui';
 import { StartupDialog } from './StartupDialog';
@@ -234,7 +234,9 @@ export function ControlMode({ wsUrl, httpBase, roomId }: { wsUrl: string; httpBa
           onOpenMapLibrary={() => setShowMapLibrary(true)}
           onOpenProgramLibrary={() => setShowProgramLibrary(true)}
           onOpenParticipantCodes={() => setShowParticipantCodes(true)}
+          onOpenTournament={() => openTournamentWindow(roomId)}
           onOpenReplay={() => openReplayWindow(roomId)}
+          tournamentName={state.tournamentState?.name ?? null}
           onOpenSettings={() => setShowSettings(true)}
           onToggleFullscreen={window.electronAPI
             ? () => void window.electronAPI?.toggleDisplayFullscreen()

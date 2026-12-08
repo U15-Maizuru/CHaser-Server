@@ -49,9 +49,11 @@ export function LibraryBrowser<T extends Entry>({
  * 前半しか見えなくなり、似た名前のマップを区別できなくなっていた。
  */
 export function LibraryRow({
-  name, meta, children,
+  name, badge, meta, children,
 }: {
   name: string;
+  /** 名前の右に添える状態バッジ (例: 大会運営の「運営中」)。他の一覧では使わない */
+  badge?: ReactNode;
   meta?: ReactNode;
   children?: ReactNode;
 }) {
@@ -59,6 +61,7 @@ export function LibraryRow({
     <div style={s.row}>
       <div style={s.nameRow}>
         <span style={s.name} title={name}>{name}</span>
+        {badge}
       </div>
       {meta && <div style={s.meta}>{meta}</div>}
       {children && <div style={s.actions}>{children}</div>}

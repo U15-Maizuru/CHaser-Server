@@ -1,5 +1,6 @@
 import { readAppLocation } from './lib/appMode';
 import { ControlMode }     from './components/ControlMode';
+import { TournamentMode }  from './components/tournament/TournamentMode';
 import { DisplayMode }     from './components/DisplayMode';
 import { ManualMode }      from './components/ManualMode';
 import { ReplayMode }      from './components/ReplayMode';
@@ -24,6 +25,8 @@ export default function App() {
       return <ErrorBoundary><DisplayMode wsUrl={WS_URL} roomId={roomId} httpBase={HTTP_BASE} /></ErrorBoundary>;
     case 'manual':
       return <ErrorBoundary><ManualMode wsUrl={WS_URL} roomId={roomId} slot={slot} /></ErrorBoundary>;
+    case 'tournament':
+      return <ErrorBoundary><TournamentMode wsUrl={WS_URL} roomId={roomId} httpBase={HTTP_BASE} /></ErrorBoundary>;
     case 'mapEditor':
       return <ErrorBoundary><MapEditorMode httpBase={HTTP_BASE} roomId={roomId} mapId={mapId} /></ErrorBoundary>;
     case 'replay':
