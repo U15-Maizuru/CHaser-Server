@@ -151,7 +151,8 @@ export interface RoundResult {
   playerNames:    [string, string];
   /**
    * このゲームのリプレイ (server/replays のファイル名)。記録できなかったゲームと、
-   * リプレイ機能より前のゲームには無い
+   * リプレイ機能より前のゲームには無い。大会の試合結果はこの RoundResult をそのまま持つので、
+   * 試合カードの「リプレイ」ボタンとバックアップへの同梱は、これをたどる
    */
   replayFile?:    string;
 }
@@ -160,7 +161,7 @@ export interface RoundResult {
 
 /**
  * スロットの種類。'demo-careful' / 'demo-bold' は大会の前に見せるデモ対戦用の CPU
- * (慎重派 / 積極派)。'cpu' (隣のアイテム以外はランダムに歩く) とは別物。
+ * (慎重派 / 積極派)。'cpu' (隣のアイテム以外はランダムに歩く) とは別物で、大会の内蔵CPU には使わない。
  * 'app' は参加アプリ (参加コードで繋いだ参加者の PC) を呼び出す (`AppConfig`)
  */
 export type ClientType  = 'tcp' | 'cpu' | 'process' | 'manual' | 'demo-careful' | 'demo-bold' | 'app';
@@ -243,13 +244,22 @@ export interface DisplayPrefs {
   // 対戦中は2ゲーム制の1ゲーム目・2ゲーム目で分けられる。2ゲーム制でないときは常に bgmTrack0 を使う
   bgmTrack0:      string; // 対戦中 (1ゲーム目)
   bgmTrack1:      string; // 対戦中 (2ゲーム目)
-  bgmTrackWait:   string; // 接続待ち
+  bgmTrackWait:   string; // 接続待ち・運営アナウンス・名簿
+  /**
+   * 大会の対戦表 (結果確定後にスコア・対戦表を出す画面。シーン名は standby)。ファイル名のほかに
+   * `BGM_SAME_AS_WAIT` を取り、その間は bgmTrackWait と同じ曲を鳴らす
+   * (この項目が無かった頃の動作。既存の設定を変えないための既定値)
+   */
+  bgmTrackStandby: string;
   bgmTrackResult: string; // ゲーム終了 (決着した盤面を見せている間)
+  bgmTrackAward:  string; // 表彰
+  bgmTrackOpening: string; // 大会のオープニング (流し始めてから)
+  bgmTrackOpeningStill: string; // 大会のオープニングの静止画 (流す前)。既定は無音
   /**
    * 音量 (0-1)。BGM 全体・SE 全体 (マスター) と、場面・効果音ごとの個別音量。
    * **実際の音量 = 全体 × 個別** (`volumeOf`)。個別は未設定なら 1。
    * 個別のキーは BGM が上の `bgmTrack*` のキー名、SE が `SoundKey`
-   * 曲ファイルではなく
+   * (「接続待ちと同じ」の対戦表の BGM は接続待ちのキーで引く)。曲ファイルではなく
    * **場面に対して**決める — 「表彰は小さめ」のように、会場での聞こえ方で決めるため
    */
   bgmVolume:      number;
@@ -273,7 +283,8 @@ export const VEIL_ALPHA_DEFAULT = 0.55; // 視界と探索範囲だけが見え�
 
 /** 場面ごとの BGM を持つ DisplayPrefs のキー。曲の選択・個別音量・削除ファイルの掃除がこれで回る */
 export const BGM_TRACK_KEYS = [
-  'bgmTrackWait', 'bgmTrack0', 'bgmTrack1', 'bgmTrackResult',
+  'bgmTrackWait', 'bgmTrackStandby', 'bgmTrack0', 'bgmTrack1', 'bgmTrackResult', 'bgmTrackAward',
+  'bgmTrackOpening', 'bgmTrackOpeningStill',
 ] as const;
 export type BgmTrackKey = typeof BGM_TRACK_KEYS[number];
 
@@ -294,6 +305,9 @@ export function loopsOf(loops: Record<string, boolean> | undefined, key: string)
   return loops?.[key] !== false;
 }
 
+/** `bgmTrackStandby` の値: 接続待ちの BGM と同じ曲を鳴らす。音源のファイル名 (mp3/wav) とは衝突しない */
+export const BGM_SAME_AS_WAIT = 'same-as-wait';
+
 export const DEFAULT_DISPLAY_PREFS: Readonly<DisplayPrefs> = {
   muted:          false,
   bgmMuted:       false,
@@ -302,7 +316,12 @@ export const DEFAULT_DISPLAY_PREFS: Readonly<DisplayPrefs> = {
   bgmTrack0:      'fight.mp3',
   bgmTrack1:      'space-battle.mp3',
   bgmTrackWait:   'calm-track-loop.mp3',
+  bgmTrackStandby: 'menu-chill.mp3',
   bgmTrackResult: 'none',
+  bgmTrackAward:  'transformansion-ending.mp3',
+  bgmTrackOpening: 'peace-at-last.mp3',
+  // 既定は無音。「流す」を押した瞬間に曲が始まることを開幕の合図にする
+  bgmTrackOpeningStill: 'none',
   bgmVolume:      1,
   seVolume:       1,
   trackVolumes:   {},
@@ -320,12 +339,21 @@ export interface AppConfig {
   code:   string;
 }
 
-/** 参加コード1つ。運営が参加者の名前で発行する */
+/**
+ * 参加コード1つ。置き場所は2つある。
+ *
+ * - **大会の参加者のコード**: 大会データ (`ParticipantDef.code`) の、その参加者の行に入っている。
+ *   参加者と一緒に作られ、一緒に消える。運営を始める前でも繋がれる (試合で呼び出すのは運営中の大会だけ)
+ * - **練習会のコード**: 大会を組まないときに名前で発行するもの。大会データとは別のファイル
+ */
 export interface ParticipantCodeEntry {
   code:           string;
   /** 参加者の名前。参加アプリの画面と、対戦画面のプレイヤー名に出る */
   name:           string;
-  /** 発行した時刻 */
+  /** 大会の参加者のコードなら、その大会と参加者。練習会のコードには無い */
+  tournamentId?:  string;
+  participantId?: string;
+  /** 発行した時刻。練習会のコードだけが持つ */
   createdAt?:     string;
 }
 
@@ -379,7 +407,7 @@ export interface CatalogEntry {
   demoEnabled:    boolean; // デモモードのランダム対戦候補に含めるか
   /**
    * プログラムのソースから読み取った、そのプログラムが名乗るプレイヤー名
-   * (= 対戦画面のスコアバーに出る名前)。
+   * (= 対戦画面のスコアバーに出る名前)。大会エディタでプレイヤー名の初期値に使う。
    * ソースに書かれていなければ undefined。
    */
   declaredName?:  string;

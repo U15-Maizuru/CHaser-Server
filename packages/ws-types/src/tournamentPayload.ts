@@ -1,0 +1,252 @@
+// 大会運営の共有型: サーバーが運営パネルと観戦画面へ配信する状態と、その表示の指定。
+
+import type {
+  MatchRules, ParticipantConnection, StageRules, TournamentFormat,
+} from './tournamentDefinition.js';
+import type { TournamentMatch } from './tournamentMatch.js';
+
+// --- マップの案内 (運営が観戦画面に映す) ---
+
+/** 大会で使う固定マップ1つと、その使い道 (「準決勝・決勝」「リーグ戦」など) */
+export interface TournamentMapUse {
+  catalogId: string;
+  uses:      string[];
+}
+
+/**
+ * 運営が観戦画面に映せるマップ。**一度に映すのは1枚だけ** (複数をまとめて見せることはしない)。
+ *
+ * 毎回ランダム生成のマップは試合を準備するまで決まらないので、映せない (`randomUses` に
+ * 使い道だけ載せる)。準備すると待機画面に小さく出る。まだ終わっていない試合だけが対象。
+ */
+export interface TournamentMapGuide {
+  /**
+   * 次の試合 (準備中ならその試合、なければ次に実施する試合) のマップ。
+   * `catalogId` が null なら毎回ランダムで、まだ決まっていない。次の試合が無ければ next 自体が null
+   */
+  next:       { matchLabel: string; catalogId: string | null } | null;
+  /** 大会で使う固定マップ。同じマップは1つにまとめ、使い道を並べる (実施順) */
+  usages:     TournamentMapUse[];
+  /** 毎回ランダムで決まる使い道 (映せない) */
+  randomUses: string[];
+}
+
+// --- 配信ペイロード ---
+
+export interface ResolvedParticipant {
+  id:                string;
+  name:              string;
+  /** 氏名。未入力なら undefined (`ParticipantDef.fullName` を参照) */
+  fullName?:         string;
+  /** 所属。未入力なら undefined (`ParticipantDef.affiliation` を参照) */
+  affiliation?:      string;
+  /**
+   * 表に出す名前と所属 (大会の `nameDisplay` で決まる。計算は `nameLabelOf` 1か所)。
+   * **表は `name` / `affiliation` ではなく `boardLabelOf` を通して読むこと** — 直に読むと
+   * 大会の設定が効かない。省略 (古い配信・テストの手組み) なら `name` / `affiliation` をそのまま使う
+   */
+  displayName?:        string;
+  displayAffiliation?: string;
+  seed:              number;
+  /** プログラムライブラリのエントリ ID。未提出なら null */
+  programCatalogId:  string | null;
+  /** 内蔵 CPU を使う参加者 */
+  builtinCpu:        boolean;
+  /** 参加者ごとの繋ぎ方 (`ParticipantDef.connection`)。判定は `participantConnectionOf` を通す */
+  connection?:       ParticipantConnection;
+  /** 表示用のプログラム名 */
+  programName:       string | null;
+}
+
+export interface StandingRow {
+  participantId: string;
+  played:        number;
+  wins:          number;
+  draws:         number;
+  losses:        number;
+  /** 勝ち点 (leaguePoints による) */
+  points:        number;
+  /** 全試合の合計ポイント (競技ルールの「ポイント」) */
+  totalPoints:   number;
+  /** totalPoints の内訳: アイテムポイント (獲得アイテム数×10) */
+  itemPoints:    number;
+  /** totalPoints の内訳: 一撃ボーナス */
+  strikePoints:  number;
+  /** totalPoints の内訳: 総取りボーナス */
+  sweepPoints:   number;
+  rank:          number;
+  /** タイブレークを尽くしても並び、同順位になった */
+  tied:          boolean;
+}
+
+/**
+ * 観戦画面に何を出すか。
+ *
+ * `'auto'` は進行に追従する。運営が明示的に選んだときだけ固定され、
+ * **運営席の画面 (?mode=tournament) の表示とは連動しない** —
+ * 観客には見せずに手元だけで先の表を確認したい場面があるため。
+ *
+ * `'participants'` (参加者一覧) は、大会の流れの中では自動で出ず、運営が任意のタイミングで
+ * 出す。試合の間 (待機中) にだけ出て、次の試合を準備すると自動で `'auto'` に戻る
+ * (アナウンスと同じ扱い)。
+ *
+ * `'opening'` (オープニング) も名簿と同じく試合の合間にだけ出て、
+ * 「この試合を準備」で `'auto'` に戻る (`resetsOnArm`)。名簿と違うのは、
+ * **まだ1試合もしていない大会を運営し始めたときだけ自動で出る**こと
+ * (バックエンドの bind が初期値にする)。いきなり対戦表を出さず、開幕の演出から入るため。
+ * 出た時点では静止画で、運営が「オープニングを流す」を押すと演出が流れる
+ * (`TournamentStatePayload.openingStartedAt`)。開会式の進行に合わせて運営が合図するため。
+ */
+export type TournamentDisplayView =
+  'auto' | 'participants' | 'opening';
+
+/**
+ * 観戦画面のトーナメント表の型 (勝ち上がりの表を持つ形式のみ)。
+ *
+ * - `'auto'`: 進行に合わせる。1回戦の試合が対戦待ちなら、その試合の山と決勝だけ。
+ *   準々決勝以降なら準々決勝より前の回戦を落とす
+ * - `'whole'`: 全体
+ * - `'left'` / `'right'`: 左 / 右のブロック (その山と決勝だけ)。表の左右は表示位置で決まる
+ * - `'quarter'`: 準々決勝から決勝まで (それより前の回戦は出さない)。
+ *   回戦数が足りない (3回戦以下) ときは全体と同じになる
+ *
+ * **何を出すか (表・名簿・オープニング) を決める `TournamentDisplayView` とは別軸**。
+ * 運営席の画面の表示とは連動しない。回戦数が足りず型が成り立たないときは全体を出す。
+ */
+export type TournamentBracketView = 'auto' | 'whole' | 'left' | 'right' | 'quarter';
+
+/**
+ * 「この試合を準備」で `'auto'` に戻す指定か (名簿とオープニング)。
+ * どちらも試合の合間に運営が出すもので、残すと次の試合の待機画面でまた出てしまう
+ */
+export function resetsOnArm(view: TournamentDisplayView): boolean {
+  return view !== 'auto';
+}
+
+/**
+ * 自動進行中に、勝ち上がりの試合が同点で終わったときの扱い。
+ *
+ * - `'pause'`  : 自動進行を止めて運営に返す (再試合か審判裁定かは運営が決める)
+ * - `'random'` : 抽選で勝者を決めて、そのまま進める (無人運営向け)
+ *
+ * リーグの引き分けは正当な結果なので、どちらでも影響しない。
+ */
+export type AutoPlayTieBreak = 'pause' | 'random';
+
+/**
+ * オートプレイ (自動進行) の状態。
+ *
+ * 運営が押していた「この試合を準備」→「ゲームスタート」→「結果を確定」を
+ * バックエンドが順に代行する。**画面が切り替わるたびに数秒ずつ間を置く** —
+ * 無人の展示で観客が結果を目で追えるようにするための機能なので、
+ * 間を詰めると意味が無くなる (待機時間は AUTO_PLAY_DELAYS_MS)。
+ */
+export interface TournamentAutoPlay {
+  enabled: boolean;
+  /** 全試合が終わったら進行状態を作り直して繰り返す (デモモード) */
+  loop:    boolean;
+  /**
+   * 次の試合を準備する前に、観戦画面へアナウンス画面を挟む。
+   *
+   * 自動進行中は試合ごとに運営が選べないので、**毎試合出すか出さないかの二択**にする
+   * (手動運営では「次の試合を準備」か「アナウンス」かを試合ごとに選べる)。
+   * 出す文面は手動運営と同じ `AnnouncementState` — 別に持つと運営が2か所を直すことになる。
+   */
+  announce: boolean;
+  /** 勝ち上がりの同点で止まるか、抽選で決めて続けるか */
+  tieBreak: AutoPlayTieBreak;
+  /**
+   * 自動進行が止まった理由。動いている間は null。
+   *
+   * 完走したとき (loop でない) と、運営の判断が要るとき (勝ち上がりの同点など) の
+   * 両方で入る。**自動では決められないことを黙って決めない**ための出口。
+   */
+  stoppedReason: string | null;
+}
+
+export interface TournamentSummary {
+  id:           string;
+  name:         string;
+  format:       TournamentFormat;
+  participants: number;
+  /** 参加アプリで繋ぐ参加者の数 (`needsParticipantCode`)。1人以上なら参加コードの画面を出す */
+  appParticipants: number;
+  /** 確定済みの試合数 / 全試合数 */
+  progress:     [number, number];
+  /** 現在どの部屋で運営中か */
+  boundRoomId:  string | null;
+}
+
+/**
+ * 対戦を実行する場所。大会を bind したルームそのもので、1大会に1本。
+ */
+export interface TournamentLane {
+  /** このレーンの対戦を実行しているルーム。観戦画面はここへ join して盤面を受け取る */
+  roomId:       string;
+  /** 主レーンか (= 大会を bind したルーム) */
+  primary:      boolean;
+  /** このレーンで準備中・対戦中の試合。空いていれば null */
+  armedMatchId: string | null;
+}
+
+export interface TournamentStatePayload {
+  tournamentId: string;
+  name:         string;
+  match:        MatchRules;
+  stage:        StageRules;
+  participants: ResolvedParticipant[];
+  matches:      TournamentMatch[];
+  /** league のときのみ */
+  standings:    StandingRow[] | null;
+  /** 観戦画面に出すもの (運営が指定。既定は進行に追従する 'auto') */
+  displayView:  TournamentDisplayView;
+  /**
+   * オープニングを流し始めた時刻 (epoch ms)。null の間は静止画 (大会名だけのタイトル画面) で待つ。
+   * `displayView` が `'opening'` のときだけ意味を持ち、オープニングを出し直すと null に戻る
+   */
+  openingStartedAt: number | null;
+  /** 観戦画面のトーナメント表の型 (運営が指定。既定は進行に追従する 'auto') */
+  bracketView:  TournamentBracketView;
+  /** 自動進行 (オートプレイ / デモモード) の状態 */
+  autoPlay:     TournamentAutoPlay;
+  /**
+   * 回戦ごとの実効マップ。定義の MapPlan.bracketStages に運営中の差し替えを重ねた結果で、
+   * null は「MapPlan.catalogId に従う」。UI 側で解決順を再現しなくてよい。index = stage。
+   */
+  stageMaps:    (string | null)[];
+  /**
+   * 3位決定戦の実効マップ。3位決定戦を持たない大会では null。
+   *
+   * 決勝と同じ stage を共有するため stageMaps だけでは書き分けられない — 個別に
+   * 差し替えていなければ、決勝と同じ (= 対応する stageMaps の値) になる。
+   */
+  thirdPlaceMapId: string | null;
+  /**
+   * 運営が観戦画面へ映せるマップの案内 (`TournamentMapGuide`)。大会のマップは試合ごとに
+   * 決まり方が違う (回戦ごと・3位決定戦だけ別・再試合で差し替え・毎回ランダム)
+   * ので、**解決は backend が1か所で行って結果だけを配る** — UI で解決順を再現しない。
+   */
+  mapGuide:     TournamentMapGuide;
+  /**
+   * stage ごとの表示名 (index = stage)。「第1節」「準決勝」など。
+   * 節数の算出を frontend に二重定義しないよう、backend が試合グラフから組み立てて配る。
+   */
+  stageLabels:  string[];
+  /** 対戦を実行するレーン。要素は主レーン1つ */
+  lanes:        TournamentLane[];
+  /**
+   * 準備中・対戦中の試合。待機画面の対戦カード・トーナメント表の強調・得点表示の文脈が
+   * これを見る。
+   */
+  armedMatchId: string | null;
+  boundRoomId:  string;
+  updatedAt:    number;
+}
+
+/** 配信された参加者から、表に出す名前と所属を読む (表はここを通すこと) */
+export function boardLabelOf(
+  p: Pick<ResolvedParticipant, 'name' | 'affiliation' | 'displayName' | 'displayAffiliation'>,
+): { name: string; affiliation: string | null } {
+  if (p.displayName === undefined) return { name: p.name, affiliation: p.affiliation ?? null };
+  return { name: p.displayName, affiliation: p.displayAffiliation ?? null };
+}

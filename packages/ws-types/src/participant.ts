@@ -16,7 +16,7 @@
 //   ... (turn から繰り返す。response の先頭が 0 ならゲームは終わり)
 //   server → result                                    (ゲームの結果)
 //
-// サーバー側の運営の仕組み (部屋・スロット) はここに出さない。運営の仕組みを変えても、
+// 大会運営の内部の構造 (回戦・組み合わせ・レーン) はここに出さない。運営の仕組みを変えても、
 // この約束を変えずに済むようにするため。
 
 /** 通信の版。互換が壊れたときだけ上げる (アプリの版とは別の番号) */
@@ -64,7 +64,7 @@ export type AppToServer =
 // --- サーバー → 参加アプリ ---
 
 export type ServerToApp =
-  /** 参加コードを受け付けた。name は発行したときの参加者の名前 */
+  /** 参加コードを受け付けた。name は大会・練習会での参加者の名前 */
   | { type: 'welcome'; name: string; protocol: number }
   /** 断った。この後サーバーは切断する */
   | { type: 'rejected'; reason: RejectReason; message: string }
