@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { zipSync } from 'fflate';
 import { ensureDirectories, handleHttpRequest } from './router.js';
 import { RoomManager } from '../RoomManager.js';
 
@@ -60,6 +61,29 @@ describe('HttpServer', () => {
   describe('/api/programs (プログラムライブラリ)', () => {
     afterEach(() => {
       fs.rmSync(path.resolve('server/program-catalog'), { recursive: true, force: true });
+    });
+
+    it('.blch は program.js と実行 API の版があれば登録し、Blockly CHaser の名前を名乗る。古い .blch は理由つきで 400', async () => {
+      const enc = new TextEncoder();
+      const blch = (info: object, js?: string) => zipSync({
+        'program.json': enc.encode('{}'),
+        'info.json': enc.encode(JSON.stringify(info)),
+        ...(js !== undefined ? { 'program.js': enc.encode(js) } : {}),
+      });
+      const ok = new FormData();
+      ok.append('file', new Blob([blch({ apiVersion: 1, name: 'ブロック君' }, 'get_ready();') as BlobPart]), 'a.blch');
+      const res = await fetch(`${baseUrl}/api/programs`, { method: 'POST', body: ok });
+      expect(res.status).toBe(200);
+      const { entry } = await res.json();
+      expect(entry).toMatchObject({ programType: 'blch', declaredName: 'ブロック君' });
+
+      const old = new FormData();
+      old.append('file', new Blob([blch({ version: '2.7.0' }) as BlobPart]), 'old.blch');
+      const bad = await fetch(`${baseUrl}/api/programs`, { method: 'POST', body: old });
+      expect(bad.status).toBe(400);
+      expect((await bad.json()).error).toMatch(/保存し直して/);
+      const { entries } = await (await fetch(`${baseUrl}/api/programs`)).json();
+      expect(entries).toHaveLength(1);
     });
 
     it('上限サイズを超えるファイルは 413', async () => {

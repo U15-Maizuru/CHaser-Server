@@ -73,7 +73,8 @@ export function ProgramLibraryDialog({ httpBase, onClose }: Props) {
 
       <FileDropZone
         endpoint={`${httpBase}/api/programs`}
-        accept={['.py', '.exe']}
+        // .blch は Blockly CHaser で保存したプログラム (中の program.js を動かす)
+        accept={['.py', '.exe', '.blch']}
         label="新規プログラムをライブラリに追加"
         onUploaded={fetchEntries}
       />

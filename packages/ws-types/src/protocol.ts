@@ -277,8 +277,8 @@ export const DEFAULT_DISPLAY_PREFS: Readonly<DisplayPrefs> = {
 
 // --- Commands (Frontend → Backend) ---
 
-/** サーバーで起動するプログラムの種類 */
-export type ProgramType = 'python' | 'bot';
+/** サーバーで起動するプログラムの種類。'blch' は Blockly CHaser のファイル (中の program.js を動かす) */
+export type ProgramType = 'python' | 'bot' | 'blch';
 
 export interface ProcessConfig {
   programType:    ProgramType;

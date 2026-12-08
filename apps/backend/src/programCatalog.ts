@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { CatalogEntry } from '@u15/ws-types';
 import { JsonIndexStore } from './catalog/JsonIndexStore.js';
 import { extractDeclaredName } from './programName.js';
+import { isBlchPath, readBlchFile } from './blch.js';
 
 // 対戦用プログラムの永続保存先。room/slot に紐付かず、アプリ・システムの再起動を
 // またいで保持される (server/maps, server/music と同じ層のグローバルディレクトリ)。
@@ -36,13 +37,15 @@ export function addCatalogEntry(displayName: string, tempPath: string): CatalogE
   const id        = randomUUID();
   const finalPath = path.join(store.dir, `${id}${path.extname(tempPath)}`);
   fs.renameSync(tempPath, finalPath);
+  // Blockly のプログラムは program.js を起動役で動かす (clients/blchProcess.ts)。runtimeCommand は使わない
+  const blch = isBlchPath(finalPath);
 
   const entry: CatalogEntry = {
     id,
     displayName,
     programPath:    finalPath,
-    programType:    'python',
-    runtimeCommand: 'python',
+    programType:    blch ? 'blch' : 'python',
+    runtimeCommand: blch ? 'node' : 'python',
     uploadedAt:     Date.now(),
     demoEnabled:    true,
   };
@@ -60,6 +63,11 @@ export function addCatalogEntry(displayName: string, tempPath: string): CatalogE
  * 読めない・パースできない場合は名前なしとして扱い、カタログ自体は壊さない。
  */
 function withDeclaredName(entry: CatalogEntry): CatalogEntry {
+  if (isBlchPath(entry.programPath)) {
+    // Blockly CHaser は保存したときのファイル名を info.json の name に入れる
+    const r = readBlchFile(entry.programPath);
+    return r.ok && r.name !== undefined ? { ...entry, declaredName: r.name } : entry;
+  }
   if (path.extname(entry.programPath).toLowerCase() !== '.py') return entry;
   try {
     const declaredName = extractDeclaredName(fs.readFileSync(entry.programPath, 'utf-8'));

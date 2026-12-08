@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { type IncomingMessage, type ServerResponse } from 'node:http';
 import { handleUpload, json, withJsonBody } from '../network/httpUtil.js';
 import {
@@ -8,8 +9,11 @@ import {
   listCatalogEntries,
   setDemoEnabled,
 } from '../programCatalog.js';
+import { BLCH_EXTENSION, isBlchPath, readBlchFile } from '../blch.js';
 
 const PROGRAM_EXTENSIONS = ['.py', '.exe'];
+/** プログラムライブラリには Blockly CHaser のファイルも置ける (program.js を動かす) */
+const CATALOG_EXTENSIONS = [...PROGRAM_EXTENSIONS, BLCH_EXTENSION];
 const MAX_PROGRAM_BYTES  = 512 * 1024;
 
 /** 処理したら true。false なら router が後続のルートを試す */
@@ -19,7 +23,15 @@ export function handleProgramRequest(
   // POST /api/programs → プログラムライブラリへの新規アップロード (room/slot に非依存)
   if (req.method === 'POST' && url.pathname === '/api/programs') {
     ensureCatalogDir();
-    handleUpload(req, res, catalogDir(), PROGRAM_EXTENSIONS, MAX_PROGRAM_BYTES, (outPath, originalFilename) => {
+    handleUpload(req, res, catalogDir(), CATALOG_EXTENSIONS, MAX_PROGRAM_BYTES, (outPath, originalFilename) => {
+      // 動かせない .blch (古い版で保存したもの・対応していない版) は、登録する前に断る
+      if (isBlchPath(outPath)) {
+        const r = readBlchFile(outPath);
+        if (!r.ok) {
+          fs.unlinkSync(outPath);
+          return { error: r.reason };
+        }
+      }
       const entry = addCatalogEntry(originalFilename, outPath);
       return { serverPath: entry.programPath, entry };
     });

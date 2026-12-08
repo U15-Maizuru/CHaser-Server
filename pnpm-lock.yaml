@@ -16,9 +16,15 @@ importers:
       busboy:
         specifier: ^1.6.0
         version: 1.6.0
+      fflate:
+        specifier: 0.8.2
+        version: 0.8.2
       iconv-lite:
         specifier: ^0.6.3
         version: 0.6.3
+      js-interpreter:
+        specifier: 6.0.2
+        version: 6.0.2
       ws:
         specifier: ^8.18.0
         version: 8.21.0
@@ -1589,6 +1595,9 @@ packages:
       picomatch:
         optional: true
 
+  fflate@0.8.2:
+    resolution: {integrity: sha512-cPJU47OaAoCbg0pBvzsgpTPhmhqI5eJjh/JIu8tPj5q+T7iLvW/JAYUqmE7KOB4R1ZyEhzBaIQpQpardBF5z8A==}
+
   filelist@1.0.6:
     resolution: {integrity: sha512-5giy2PkLYY1cP39p17Ech+2xlpTRL9HLspOfEgm0L6CwBXBTgsK5ou0JtzYuepxkaQ/tvhCFIJ5uXo0OrM2DxA==}
 
@@ -1829,6 +1838,10 @@ packages:
   jake@10.9.4:
     resolution: {integrity: sha512-wpHYzhxiVQL+IV05BLE2Xn34zW1S223hvjtqk0+gsPrwd/8JNLXJgZZM/iPFsYc1xyphF+6M6EvdE5E9MBGkDA==}
     engines: {node: '>=10'}
+    hasBin: true
+
+  js-interpreter@6.0.2:
+    resolution: {integrity: sha512-I6a360J54bx4MF81llKQ59qcP4T4b+7/8VKMiC96l/Lm4sWeNhl6zyFtj/aV9pqYKGJYyqmhIW+JYB7hV1peFQ==}
     hasBin: true
 
   js-tokens@4.0.0:
@@ -4218,6 +4231,8 @@ snapshots:
     optionalDependencies:
       picomatch: 4.0.4
 
+  fflate@0.8.2: {}
+
   filelist@1.0.6:
     dependencies:
       minimatch: 5.1.9
@@ -4500,6 +4515,10 @@ snapshots:
       async: 3.2.6
       filelist: 1.0.6
       picocolors: 1.1.1
+
+  js-interpreter@6.0.2:
+    dependencies:
+      minimist: 1.2.8
 
   js-tokens@4.0.0: {}
 
