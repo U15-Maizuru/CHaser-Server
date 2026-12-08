@@ -28,7 +28,7 @@ const match = (over: Partial<TournamentMatch>): TournamentMatch => ({
 /** 実戦1つ + 不戦2つ (5人トーナメントの1回戦にあたる形) */
 function state(): TournamentStatePayload {
   return {
-    tournamentId: 'cup', name: 'テスト杯',
+    tournamentId: 'cup', name: 'テスト杯', ruleSet: 'maizuru',
     match: { doubleMode: false },
     stage: stageRulesFor('single-elimination'),
     participants: [1, 2, 3, 4].map(i => participant(`p${i}`, i)),
@@ -43,7 +43,7 @@ function state(): TournamentStatePayload {
         slotA: { kind: 'bye' }, resolvedA: null, byeA: true, status: 'done',
       }),
     ],
-    standings: null, groups: null, qualifiers: null,
+    standings: null, groups: null, qualifiers: null, qualifierCandidates: null,
     qualifiersConfirmed: false,
     displayView: 'auto', openingStartedAt: null, bracketView: 'auto', groupView: 'auto',
     autoPlay: { enabled: false, loop: false, announce: false, tieBreak: 'pause', stoppedReason: null },

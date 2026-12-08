@@ -38,7 +38,7 @@ function standing(participantId: string, rank: number): StandingRow {
   return {
     participantId, played: 3, wins: 0, draws: 0, losses: 0,
     points: 0, totalPoints: 0, itemPoints: 0, strikePoints: 0, sweepPoints: 0,
-    rank, tied: false,
+    items: 0, remainingTurns: 0, rank, tied: false,
   };
 }
 
@@ -48,10 +48,10 @@ function state(
   standings: StandingRow[] | null = null,
 ): TournamentStatePayload {
   return {
-    tournamentId: 'cup', name: 'テスト杯',
+    tournamentId: 'cup', name: 'テスト杯', ruleSet: 'maizuru',
     match: { doubleMode: false },
     stage: stageRulesFor(format),
-    participants, matches, standings, groups: null, qualifiers: null, stageMaps: [], thirdPlaceMapId: null, mapGuide: { next: null, usages: [], randomUses: [] }, stageLabels: [],
+    participants, matches, standings, groups: null, qualifiers: null, qualifierCandidates: null, stageMaps: [], thirdPlaceMapId: null, mapGuide: { next: null, usages: [], randomUses: [] }, stageLabels: [],
     qualifiersConfirmed: false,
     displayView: 'auto', openingStartedAt: null, bracketView: 'auto', groupView: 'auto', autoPlay: { enabled: false, loop: false, announce: false, tieBreak: 'pause', stoppedReason: null },
     lanes: [{ roomId: 'room', primary: true, armedMatchId: null }],

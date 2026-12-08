@@ -19,6 +19,8 @@ export interface OperatorDecisions {
   matchMaps:           Record<string, string>;
   /** 差し替えた決勝進出者 (キーは `"<group>:<rank>"`)。自動判定より優先する */
   qualifiers:          Record<string, string | null>;
+  /** 最終決定確認リストから削除した参加者。この人たちを除いた並びで進出者を決める */
+  exclusions:          string[];
   /**
    * 「この決勝進出者で決勝を始める」と確定したか。
    *
@@ -35,7 +37,7 @@ export interface OperatorDecisions {
 }
 
 export const NO_OPERATOR_DECISIONS: OperatorDecisions = {
-  stageMaps: {}, matchMaps: {}, qualifiers: {}, qualifiersConfirmed: false,
+  stageMaps: {}, matchMaps: {}, qualifiers: {}, exclusions: [], qualifiersConfirmed: false,
   decidedRoundRobinMaps: {},
 };
 

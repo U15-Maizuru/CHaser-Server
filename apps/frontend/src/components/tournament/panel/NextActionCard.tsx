@@ -96,7 +96,8 @@ export function NextActionCard({ state, commands, programs, room, httpBase }: Ne
 
 /** 1ゲーム制の試合だけ先攻・後攻を入れ替えられる (2ゲーム制は第2ゲームで自動的に入れ替わる) */
 function swappableOf(state: TournamentStatePayload, match: TournamentMatch): boolean {
-  return !doubleModeFor(state, match);
+  return !doubleModeFor(state, match)
+    && !(state.stage.format === 'bot-then-bracket' && match.group !== undefined);
 }
 
 /** 見出しの右に置く、控えめな操作 (無ければ null)。上の「離して置く」を参照 */

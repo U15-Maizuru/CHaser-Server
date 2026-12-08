@@ -1,10 +1,10 @@
 import type {
   LeaguePoints, MapPlan, NameDisplay, ParticipantConnection, ParticipantDef, ParticipantProgram,
-  StageRules, TournamentDefinition, TournamentFormat, TournamentStatePayload,
+  RuleSet, StageRules, TournamentDefinition, TournamentFormat, TournamentStatePayload,
 } from '@u15/ws-types';
 import {
-  DEFAULT_LEAGUE_POINTS, autoGroupAssign, bracketSizeFor, connectionOf, groupLabel,
-  hasQualifying, hasThirdPlaceMatch, leagueRulesOf, nameDisplayOf, orderBySeed, stageCountFor,
+  DEFAULT_LEAGUE_POINTS, autoGroupAssign, botRulesOf, bracketSizeFor, connectionOf, groupLabel,
+  hasQualifying, hasThirdPlaceMatch, leagueRulesOf, nameDisplayOf, orderBySeed, ruleSetOf, stageCountFor,
 } from '@u15/ws-types';
 import { matchCountOf } from '../../../lib/bracketSlots';
 
@@ -18,6 +18,7 @@ export const FORMAT_LABEL: Record<TournamentFormat, string> = {
   'single-elimination': 'トーナメント (勝ち上がり)',
   'league':             'リーグ (総当たり)',
   'group-then-bracket': '予選リーグ + 決勝トーナメント',
+  'bot-then-bracket':   'BOT対戦予選 + 決勝トーナメント',
 };
 
 export const FORMATS = Object.keys(FORMAT_LABEL) as TournamentFormat[];
@@ -57,10 +58,21 @@ export interface DraftParticipant {
   code?: string;
 }
 
+export interface DraftBot {
+  program: ProgramChoice;
+  file?:   BundledFile;
+  name:    string;
+  /** 予選専用マップ。'' なら固定マップに従う */
+  map:     string;
+  participantSide: 0 | 1;
+}
+
 export interface TournamentDraft {
   id:     string;
   name:   string;
   format: TournamentFormat;
+  /** 得点計算・勝敗判定のルールセット。'maizuru' (既定) / 'koryu' */
+  ruleSet: RuleSet;
   /** 表に出す名前の組み合わせ。'affiliation-player' (既定) / 'affiliation-full' / 'player' */
   nameDisplay: NameDisplay;
 
@@ -68,7 +80,7 @@ export interface TournamentDraft {
   connection: ParticipantConnection;
 
   doubleMode:       boolean;
-  /** 予選専用の doubleMode (group-then-bracket のみ意味を持つ) */
+  /** 予選専用の doubleMode (group-then-bracket / bot-then-bracket のみ意味を持つ) */
   qualifyingDoubleMode: boolean;
   thirdPlaceMatch:  boolean;
   doubleRoundRobin: boolean;
@@ -85,10 +97,15 @@ export interface TournamentDraft {
   groupMaps:        string[];
 
   groupCount:   number;
-  /** 各リーグから決勝トーナメントへ進む人数 (group-then-bracket のみ意味を持つ) */
+  /**
+   * 決勝トーナメントへ進む人数。
+   * group-then-bracket … 各リーグから / bot-then-bracket … 全体で
+   */
   advanceCount: number;
   /** 複数予選リーグの進行順序 (group-then-bracket のみ意味を持つ) */
   groupScheduleMode: 'parallel' | 'sequential';
+
+  bot: DraftBot;
 
   participants:  DraftParticipant[];
   manualBracket: boolean;
@@ -132,12 +149,13 @@ export function newParticipant(
 
 export function emptyDraft(id = defaultId()): TournamentDraft {
   return {
-    id, name: '', format: 'single-elimination', nameDisplay: 'affiliation-player',
+    id, name: '', format: 'single-elimination', ruleSet: 'maizuru', nameDisplay: 'affiliation-player',
     connection: 'process',
     doubleMode: true, qualifyingDoubleMode: true, thirdPlaceMatch: false, doubleRoundRobin: false,
     leaguePoints: DEFAULT_LEAGUE_POINTS,
     mapCatalogId: '', stageMaps: [], groupMaps: [],
     groupCount: 2, advanceCount: 2, groupScheduleMode: 'parallel',
+    bot: { program: '', name: '', map: '', participantSide: 0 },
     participants: [], manualBracket: false, slots: [],
   };
 }
@@ -162,6 +180,7 @@ export function draftFromDefinition(
 ): TournamentDraft {
   const stage  = def.stage;
   const league = leagueRulesOf(stage);
+  const bot    = botRulesOf(stage);
   const d      = emptyDraft(def.id);
 
   // 表示順 = 選手番号順 (小さいほど第1ゲームで先攻)。seed 未指定は記載順で後ろへ
@@ -173,12 +192,13 @@ export function draftFromDefinition(
     ...d,
     name:   def.name,
     format: stage.format,
+    ruleSet: ruleSetOf(def),
     nameDisplay: nameDisplayOf(def),
     connection:  connectionOf(def.match),
 
     doubleMode:       def.match.doubleMode,
     qualifyingDoubleMode:
-      stage.format === 'group-then-bracket'
+      stage.format === 'group-then-bracket' || stage.format === 'bot-then-bracket'
         ? stage.qualifyingDoubleMode
         : d.qualifyingDoubleMode,
     thirdPlaceMatch:  hasThirdPlaceMatch(stage),
@@ -191,9 +211,19 @@ export function draftFromDefinition(
       : d.groupMaps,
 
     groupCount: stage.format === 'group-then-bracket' ? stage.groupCount : d.groupCount,
-    advanceCount: stage.format === 'group-then-bracket' ? stage.advancePerGroup : d.advanceCount,
+    advanceCount:
+        stage.format === 'group-then-bracket' ? stage.advancePerGroup
+      : stage.format === 'bot-then-bracket'   ? stage.advanceCount
+      : d.advanceCount,
     groupScheduleMode:
       stage.format === 'group-then-bracket' ? stage.groupScheduleMode : d.groupScheduleMode,
+
+    bot: {
+      ...toChoice(bot?.program ?? null, assigned.get('__bot__')),
+      name:            bot?.name ?? '',
+      map:             bot?.map ?? '',
+      participantSide: bot?.participantSide ?? 0,
+    },
 
     participants: ordered.map((p): DraftParticipant => {
       const base: Omit<DraftParticipant, 'program'> = {
@@ -267,6 +297,7 @@ export function definitionFromDraft(d: TournamentDraft, opts: { dropCodes?: bool
     formatVersion: 1,
     id:    d.id,
     name:  d.name.trim(),
+    ruleSet: d.ruleSet,
     nameDisplay: d.nameDisplay,
     // 既定 (登録したプログラムを起動) なら書かない — この設定が無かった頃の大会データと同じ形
     match: d.connection === 'process' ? { doubleMode: d.doubleMode } : { doubleMode: d.doubleMode, connection: d.connection },
@@ -299,6 +330,19 @@ function stageRulesFromDraft(d: TournamentDraft, map: MapPlan): StageRules {
           return v === 'random' ? 'random' : (v || null);
         }),
       };
+    case 'bot-then-bracket':
+      return {
+        format: d.format, map, thirdPlaceMatch: d.thirdPlaceMatch,
+        advanceCount: d.advanceCount,
+        qualifyingDoubleMode: d.qualifyingDoubleMode,
+        bot: {
+          // ライブラリ割り当て (lib:) は配布物に書かず、/assign で state.json 側へ保存する
+          program:         toProgram(d.bot.program, d.bot.file),
+          name:            d.bot.name.trim() === '' ? null : d.bot.name.trim(),
+          map:             d.bot.map === '' ? null : d.bot.map,
+          participantSide: d.bot.participantSide,
+        },
+      };
   }
 }
 
@@ -310,6 +354,8 @@ export function libraryAssignments(d: TournamentDraft): Record<string, string | 
     out[id] = choice.startsWith('lib:') ? choice.slice(4) : null;
   };
   for (const p of d.participants) put(p.id, p.program);
+  // 運営BOT も同じ経路。BOT は participants に居ないので id は予約値
+  if (d.format === 'bot-then-bracket') put('__bot__', d.bot.program);
   return out;
 }
 
@@ -339,6 +385,8 @@ export function bracketStageCount(d: TournamentDraft): number {
   switch (d.format) {
     case 'single-elimination': return stageCountFor(d.participants.length);
     case 'group-then-bracket': return stageCountFor(d.groupCount * d.advanceCount);
+    // BOT対戦予選は1グループなので、進出人数がそのまま決勝T の出場者数
+    case 'bot-then-bracket':   return stageCountFor(d.advanceCount);
     case 'league':             return 0;
   }
 }
@@ -353,6 +401,10 @@ export function previewMatchCount(d: TournamentDraft): number {
       * (d.doubleRoundRobin ? 2 : 1);
     return league + bracketMatches(d.groupCount * d.advanceCount, d.thirdPlaceMatch);
   }
+  if (d.format === 'bot-then-bracket') {
+    // 予選は参加者ごとに BOT との1試合、決勝は進出者ぶんの勝ち上がり
+    return n + bracketMatches(Math.min(d.advanceCount, n), d.thirdPlaceMatch);
+  }
   return matchCountOf(d.format, n, {
     thirdPlaceMatch: d.thirdPlaceMatch, doubleRoundRobin: d.doubleRoundRobin,
   });
@@ -361,6 +413,11 @@ export function previewMatchCount(d: TournamentDraft): number {
 function bracketMatches(entrants: number, thirdPlaceMatch: boolean): number {
   const size = bracketSizeFor(entrants);
   return (size < 2 ? 0 : size - 1) + (thirdPlaceMatch && size >= 4 ? 1 : 0);
+}
+
+/** 予選の既定ゲーム数。BOT対戦予選だけ1ゲームが標準 (全参加者を同一条件で測るため) */
+export function standardQualifyingDoubleMode(format: TournamentFormat): boolean {
+  return format !== 'bot-then-bracket';
 }
 
 /** エディタ下部プレビューの「何ゲーム制か」の文言。予選・決勝で違うときは内訳を出す */
@@ -427,6 +484,16 @@ export function validateDraft(d: TournamentDraft, opts: ValidateOptions): string
     const short = sizes.findIndex(k => k < d.advanceCount);
     if (short >= 0) {
       return `${groupLabel(short)}リーグの人数 (${sizes[short]}人) が進出人数 ${d.advanceCount} に足りません`;
+    }
+  }
+
+  if (d.format === 'bot-then-bracket') {
+    if (d.advanceCount < 2) return '決勝トーナメント進出人数は2以上にしてください';
+    if (d.participants.length < d.advanceCount) {
+      return `決勝トーナメント進出人数 ${d.advanceCount} に対して参加者が足りません`;
+    }
+    if (d.bot.map === '' && d.mapCatalogId === '') {
+      return 'BOT対戦予選のマップを指定してください（全参加者が同じマップで戦う必要があります）';
     }
   }
   return null;

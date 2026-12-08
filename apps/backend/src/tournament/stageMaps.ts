@@ -26,13 +26,14 @@ export function resolveStageMaps(loaded: LoadedTournament): (string | null)[] {
   const authored  = def.stage.map.bracketStages;
   const overrides = state.decisions.stageMaps;
   const offset    = groupStageCount(state.matches);
+  const botMap    = def.stage.format === 'bot-then-bracket' ? def.stage.bot.map : null;
 
   return Array.from({ length: count }, (_, stage) => {
     const o = overrides[String(stage)];
     if (o !== undefined) return o;
     const authoredIndex = stage - offset;
-    // 予選の節は大会の設定 (MapPlan.catalogId / リーグごとのマップ) に従う
-    if (authoredIndex < 0) return null;
+    // 予選の節。BOT対戦予選だけは「全参加者が同じマップで戦う」ための専用指定を持つ
+    if (authoredIndex < 0) return botMap;
     return authored[authoredIndex] ?? null;
   });
 }
@@ -59,6 +60,7 @@ export function stageLabelsOf(loaded: LoadedTournament): string[] {
   // (groupStage.ts) ので「予選 第N節」の通し番号だとリーグ2つめ以降がズレて見える。
   // その stage を持つ試合から所属リーグを引き、リーグ内の相対節番号を出す
   const qualifyingLabel = (stage: number): string => {
+    if (format === 'bot-then-bracket') return 'BOT対戦予選';
     if (format === 'group-then-bracket' && stageRules.groupScheduleMode === 'sequential') {
       const group = matches.find(m => m.stage === stage && m.group !== undefined)?.group;
       if (group !== undefined) {
@@ -119,7 +121,7 @@ export type RoundRobinMapPlan =
   | { kind: 'random'; decisionKey: string };
 
 /**
- * 総当たり試合の実効マップ方針。対象外の試合 (勝ち上がり) は null
+ * 総当たり試合の実効マップ方針。対象外の試合 (勝ち上がり・BOT対戦予選) は null
  * (呼び出し側は null なら従来どおり mapForMatch/generateRandomMap に任せる)。
  *
  * `kind: 'random'` はまだ何も決まっていない、という意味。`decisionKey` はその状態を
@@ -166,6 +168,7 @@ function mapUseLabel(loaded: LoadedTournament, match: TournamentMatch, stageLabe
   const format = loaded.def.stage.format;
   if (format === 'league') return 'リーグ戦';
   if (format === 'group-then-bracket' && match.group !== undefined) return `予選 ${groupLabel(match.group)}リーグ`;
+  if (format === 'bot-then-bracket' && match.group !== undefined) return '予選 (BOT対戦)';
   if (isConsolationMatch(match)) return '3位決定戦';
   return stageLabels[match.stage] ?? match.label;
 }

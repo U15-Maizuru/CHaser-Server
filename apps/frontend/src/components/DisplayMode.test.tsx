@@ -136,14 +136,14 @@ function match(id: string, extra: Partial<TournamentMatch> = {}): TournamentMatc
 
 function tournamentState(matches: TournamentMatch[], armedMatchId: string | null): TournamentStatePayload {
   return {
-    tournamentId: 'cup', name: 'テスト杯',
+    tournamentId: 'cup', name: 'テスト杯', ruleSet: 'maizuru',
     match: { doubleMode: true },
     stage: stageRulesFor('single-elimination'),
     participants: ['A', 'B'].map((name, i) => ({
       id: `p${i + 1}`, name, seed: i + 1,
       programCatalogId: null, builtinCpu: true, programName: '内蔵CPU',
     })),
-    matches, standings: null, groups: null, qualifiers: null,
+    matches, standings: null, groups: null, qualifiers: null, qualifierCandidates: null,
     stageMaps: [], thirdPlaceMapId: null, mapGuide: { next: null, usages: [], randomUses: [] }, stageLabels: [], qualifiersConfirmed: false,
     displayView: 'auto', openingStartedAt: null, bracketView: 'auto', groupView: 'auto', autoPlay: { enabled: false, loop: false, announce: false, tieBreak: 'pause', stoppedReason: null },
     lanes: [{ roomId: 'room', primary: true, armedMatchId }],

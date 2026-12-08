@@ -5,13 +5,16 @@
 //   試合   (set)   = 先後入替の2ゲーム     … SetResult / TournamentMatch
 //   トーナメント/リーグ = 試合の連なり     … TournamentDefinition
 
+import type { RuleSet } from './protocol.js';
+
 export type TournamentFormat =
   | 'single-elimination'
   | 'league'
-  | 'group-then-bracket';
+  | 'group-then-bracket'
+  | 'bot-then-bracket';
 
 /**
- * 予選 (リーグ) を持ち、決勝進出者の確定を挟む形式か。
+ * 予選 (リーグ / BOT対戦) を持ち、決勝進出者の確定を挟む形式か。
  *
  * **「予選がある」を意味する判定はすべてこれ。** `format === 'league'` の三項演算子で
  * 分岐を書くと、新しい形式が黙ってトーナメント側に落ちて事故になる。
@@ -19,13 +22,28 @@ export type TournamentFormat =
  * `format === 'group-then-bracket'` で直に分ける。
  */
 export function hasQualifying(format: TournamentFormat): boolean {
-  return format === 'group-then-bracket';
+  return format === 'group-then-bracket' || format === 'bot-then-bracket';
+}
+
+/** BOT対戦予選 (全員が同じ運営BOT・同じマップと戦う) を持つ形式か */
+export function hasBotStage(format: TournamentFormat): boolean {
+  return format === 'bot-then-bracket';
 }
 
 /** 勝ち上がりのトーナメント表を持つ形式か */
 export function hasBracket(format: TournamentFormat): boolean {
   return format === 'single-elimination' || hasQualifying(format);
 }
+
+/**
+ * BOT対戦予選の運営BOT に割り当てた予約 participantId。
+ *
+ * **`TournamentDefinition.participants` には含めない。** エントリー数・順位表・決勝
+ * トーナメントから自動的に外すためで、代わりに `resolveParticipants` が配信ペイロードの
+ * `participants` にだけ合成して足す。試合の slot はこの id を普通の participant として
+ * 指すので、arm・表示・CSV 書き出しは BOT を意識せずに動く。
+ */
+export const BOT_PARTICIPANT_ID = '__bot__';
 
 /** 全形式に共通する対戦の条件 */
 export interface MatchRules {
@@ -43,7 +61,7 @@ export interface MatchRules {
  * - `app`     — 参加者が自分の PC の参加アプリから、参加コードでつないでくる
  * - `tcp`     — 参加者が自分の PC から TCP でつないでくる。サーバーは先攻・後攻のポートで待つだけ
  *
- * どの指定でも内蔵 CPU はサーバー側で動かす (参加者ではないので、つないでくる人がいない)。
+ * どの指定でも運営BOT と内蔵 CPU はサーバー側で動かす (参加者ではないので、つないでくる人がいない)。
  * 判定は `participantConnectionOf` 1か所 — 準備 (枠をどの種類にするか) と「今やること」
  * (プログラムの割り当てを求めるか) が同じ規則で動くように
  */
@@ -63,21 +81,22 @@ export function connectionOf(rules: Pick<MatchRules, 'connection'>): Participant
 /** 繋ぎ方の判定に要る、参加者の情報 (`ParticipantDef` / `ResolvedParticipant` / 編集中の下書きが満たす) */
 export interface ConnectionSubject {
   builtinCpu?: boolean;
+  isBot?:      boolean;
   connection?: ParticipantConnection;
 }
 
 /**
  * その参加者の繋ぎ方。参加者ごとの指定 (`ParticipantDef.connection`) が大会の既定
- * (`match.connection`) より優先する。内蔵 CPU は常にサーバーで動かす ('process')
+ * (`match.connection`) より優先する。運営BOT・内蔵 CPU は常にサーバーで動かす ('process')
  */
 export function participantConnectionOf(
   rules: Pick<MatchRules, 'connection'>, p: ConnectionSubject,
 ): ParticipantConnection {
-  if (p.builtinCpu) return 'process';
+  if (p.builtinCpu || p.isBot) return 'process';
   return p.connection ?? connectionOf(rules);
 }
 
-/** その参加者は TCP でつないでくるか (内蔵 CPU はつないでこない) */
+/** その参加者は TCP でつないでくるか (運営BOT・内蔵 CPU はつないでこない) */
 export function connectsByTcp(rules: Pick<MatchRules, 'connection'>, p: ConnectionSubject): boolean {
   return participantConnectionOf(rules, p) === 'tcp';
 }
@@ -94,6 +113,10 @@ export function connectsByApp(rules: Pick<MatchRules, 'connection'>, p: Connecti
 export function connectsFromOwnPc(rules: Pick<MatchRules, 'connection'>, p: ConnectionSubject): boolean {
   return participantConnectionOf(rules, p) !== 'process';
 }
+
+// 得点計算・勝敗判定のルールセット (`RuleSet`) は大会ごとに選ぶ。型の定義は
+// 依存を持たない protocol.ts に置いてある (単発対戦の得点表示モード `SoloScoringMode`
+// と一部を共有するため)。
 
 /** どのマップで戦うか。解決順は bracketStages[stage] → catalogId → 毎回ランダム生成 */
 export interface MapPlan {
@@ -124,6 +147,26 @@ export interface LeaguePoints {
 }
 
 export const DEFAULT_LEAGUE_POINTS: LeaguePoints = { win: 3, draw: 1, loss: 0 };
+
+/** BOT対戦予選の条件。全参加者が同じ BOT と同じマップで1試合ずつ戦う */
+export interface BotStageRules {
+  /** 運営が用意する BOT のプログラム。null は「未提出」で、当日 BOT_PARTICIPANT_ID へ紐付ける */
+  program:         ParticipantProgram;
+  /** BOT の表示名。省略時は「運営BOT」 */
+  name:            string | null;
+  /**
+   * 予選専用のマップ。null なら MapPlan.catalogId を使う。
+   * **全参加者が同じ条件で測られる形式の根拠**なので、どちらかは必ず要る (definition.ts が検証する)。
+   */
+  map:             string | null;
+  /**
+   * 参加者が第1ゲームでどちら側に座るか (0 = 先攻 / 1 = 後攻)。
+   *
+   * 参加者ごとではなく**大会全体で1つ** — 全員が同一条件で戦うのがこの形式の要点。
+   * 予選が2ゲーム制 (qualifyingDoubleMode) のときは先後が入れ替わるため意味を持たない。
+   */
+  participantSide: 0 | 1;
+}
 
 /**
  * 大会の進め方。**形式ごとに持つ設定そのものが違う**ので判別共用体にしてある。
@@ -177,6 +220,16 @@ export type StageRules =
        * マップは常にリーグ単位でしか決められない (対戦カードごとの指定は無い)。
        */
       groupMaps: (string | 'random' | null)[];
+    }
+  | {
+      format:          'bot-then-bracket';
+      map:             MapPlan;
+      thirdPlaceMatch: boolean;
+      bot:             BotStageRules;
+      /** 決勝トーナメントの出場人数 (予選が1グループなのでこれがそのまま総数) */
+      advanceCount:    number;
+      /** 予選 (BOT対戦) を先後入替の2ゲームで行うか。決勝トーナメントは MatchRules.doubleMode に従う */
+      qualifyingDoubleMode: boolean;
     };
 
 /** 3位決定戦を行うか。リーグは勝ち上がりが無いので常に false */
@@ -189,9 +242,19 @@ export function leagueRulesOf(stage: StageRules): LeagueRules | null {
   return stage.format === 'league' || stage.format === 'group-then-bracket' ? stage.league : null;
 }
 
-/** 予選1グループあたりの決勝トーナメント進出人数。予選を持たない形式では 0 */
+/** BOT対戦予選の条件。持たない形式では null */
+export function botRulesOf(stage: StageRules): BotStageRules | null {
+  return stage.format === 'bot-then-bracket' ? stage.bot : null;
+}
+
+/**
+ * 予選1グループあたりの決勝トーナメント進出人数。予選を持たない形式では 0。
+ *
+ * BOT対戦予選は1グループなので、advanceCount がそのままこの値になる。
+ */
 export function advancePerGroupOf(stage: StageRules): number {
   if (stage.format === 'group-then-bracket') return stage.advancePerGroup;
+  if (stage.format === 'bot-then-bracket')   return stage.advanceCount;
   return 0;
 }
 
@@ -293,6 +356,8 @@ export interface TournamentDefinition {
   formatVersion: number;
   id:            string;
   name:          string;
+  /** 得点計算・勝敗判定のルールセット。省略時は 'maizuru' (既存の大会と同じ挙動) */
+  ruleSet?:      RuleSet;
   /** 表に出す名前の組み合わせ (`NameDisplay`)。省略時は 'affiliation-player' (既存の大会と同じ見え方) */
   nameDisplay?:  NameDisplay;
   match:         MatchRules;
@@ -302,6 +367,11 @@ export interface TournamentDefinition {
   bracket?:      { size: number; slots: (string | null)[] };
   /** 明示的な対戦カード。省略時は総当たりを自動生成 */
   schedule?:     { pairs: [string, string][] };
+}
+
+/** 大会のルールセット。省略時は既定の 'maizuru' */
+export function ruleSetOf(def: TournamentDefinition): RuleSet {
+  return def.ruleSet ?? 'maizuru';
 }
 
 /** 表に出す名前の組み合わせ。省略時は既定の 'affiliation-player' */

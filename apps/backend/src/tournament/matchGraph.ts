@@ -3,13 +3,15 @@
 
 import type { LeaguePoints, OperatorDecisions, TournamentDefinition, TournamentMatch } from '@u15/ws-types';
 import {
-  DEFAULT_LEAGUE_POINTS, advancePerGroupOf, hasQualifying, leagueRulesOf,
+  DEFAULT_LEAGUE_POINTS, advancePerGroupOf, hasQualifying, leagueRulesOf, ruleSetOf, orderBySeed,
 } from '@u15/ws-types';
 import { buildBracket } from './bracket.js';
 import { buildLeague } from './league.js';
+import { buildBotStage } from './botStage.js';
 import { assignGroups, buildGroupStage } from './groupStage.js';
 import { resolveMatches, type ResolveContext } from './progress.js';
 import { qualifierKey } from './qualifiers.js';
+import { type StandingsRankBy } from './standings.js';
 import type { LoadedTournament } from './TournamentStore.js';
 
 // ── 試合グラフの構築 ────────────────────────────────────────────────────────
@@ -22,7 +24,7 @@ import type { LoadedTournament } from './TournamentStore.js';
 export function buildMatches(def: TournamentDefinition): TournamentMatch[] {
   const stage = def.stage;
   // 全形式でこの1つを使う。started: false が「まだ運営を開始していない」を表す
-  const fresh = contextOf(def, {}, false);
+  const fresh = contextOf(def, {}, [], false);
   // 決勝トーナメントの先攻/後攻は、1ゲーム制のときだけ大会ごとに決定的なコイントスで決める
   // (2ゲーム制は今まで通り無変更。第2ゲームで自動的に先後が入れ替わるため元々問題にならない)
   const bracketSideSeed = def.match.doubleMode ? undefined : def.id;
@@ -48,6 +50,15 @@ export function buildMatches(def: TournamentDefinition): TournamentMatch[] {
       });
       return resolveMatches(built, Date.now(), fresh);
     }
+    case 'bot-then-bracket': {
+      const built = buildBotStage(def.participants, {
+        advanceCount:    stage.advanceCount,
+        participantSide: stage.bot.participantSide,
+        thirdPlaceMatch: stage.thirdPlaceMatch,
+        bracketSideSeed,
+      });
+      return resolveMatches(built, Date.now(), fresh);
+    }
     case 'single-elimination': {
       const opts: Parameters<typeof buildBracket>[1] = {
         thirdPlaceMatch: stage.thirdPlaceMatch, sideSeed: bracketSideSeed,
@@ -64,15 +75,33 @@ export function buildMatches(def: TournamentDefinition): TournamentMatch[] {
 // 組み立てをここ1箇所に閉じて、呼ぶ側が文脈を作り分けないようにする
 // (作り分けると、片方の経路だけ手動指定が効かないといった事故になる)。
 
-/** その予選グループに属する参加者 id (エントリー順)。予選を持たない形式では空 */
+/**
+ * その予選グループに属する参加者 id (エントリー順)。予選を持たない形式では空。
+ *
+ * BOT対戦予選は1グループなので「全参加者が入った配列1つ」を返す。BOT 自身は
+ * エントリーではないので入れない — 入れると順位表に BOT の行が立ってしまう。
+ */
 export function groupsOf(def: TournamentDefinition): string[][] {
+  if (def.stage.format === 'bot-then-bracket') {
+    return [orderBySeed(def.participants).map(p => p.id)];
+  }
   if (def.stage.format !== 'group-then-bracket') return [];
   return assignGroups(def.participants, def.stage.groupCount).map(g => g.map(p => p.id));
+}
+
+/**
+ * 順位の付け方。予選リーグは公式ルールの勝ち点制、BOT対戦予選はポイント制
+ * (舞鶴大会ルールは 'total-points'、交流大会ルールは得点式が違うので 'koryu-bot-score')
+ */
+export function rankByOf(def: TournamentDefinition): StandingsRankBy {
+  if (def.stage.format !== 'bot-then-bracket') return 'league-points';
+  return ruleSetOf(def) === 'koryu' ? 'koryu-bot-score' : 'total-points';
 }
 
 export function contextOf(
   def: TournamentDefinition,
   overrides: Record<string, string | null>,
+  exclusions: readonly string[] = [],
   started = true,
 ): ResolveContext {
   if (!hasQualifying(def.stage.format)) return { started };
@@ -80,17 +109,20 @@ export function contextOf(
     groups:              groupsOf(def),
     leaguePoints:        leaguePointsOf(def),
     qualifierOverrides:  overrides,
+    rankBy:              rankByOf(def),
+    qualifierExclusions: exclusions,
     started,
   };
 }
 
-/** 順位表に使う勝ち点。持たない形式では既定値でよい (順位表を作らないため) */
+/** 順位表に使う勝ち点。持たない形式 (BOT対戦予選) では既定値でよい (ポイント制で並べるため) */
 export function leaguePointsOf(def: TournamentDefinition): LeaguePoints {
   return leagueRulesOf(def.stage)?.points ?? DEFAULT_LEAGUE_POINTS;
 }
 
 export function resolveContextOf(loaded: LoadedTournament): ResolveContext {
-  return contextOf(loaded.def, loaded.state.decisions.qualifiers, loaded.state.startedAt !== null);
+  const { qualifiers, exclusions } = loaded.state.decisions;
+  return contextOf(loaded.def, qualifiers, exclusions, loaded.state.startedAt !== null);
 }
 
 /**
@@ -107,11 +139,12 @@ export function sanitizeDecisions(
 
   if (!hasQualifying(def.stage.format)) {
     return {
-      ...decisions, qualifiers: {}, qualifiersConfirmed: false, decidedRoundRobinMaps,
+      ...decisions, qualifiers: {}, exclusions: [], qualifiersConfirmed: false, decidedRoundRobinMaps,
     };
   }
 
   const groups = groupsOf(def);
+  const ids    = new Set(def.participants.map(p => p.id));
 
   const qualifiers: Record<string, string | null> = {};
   for (let g = 0; g < groups.length; g++) {
@@ -125,6 +158,7 @@ export function sanitizeDecisions(
   return {
     ...decisions,
     qualifiers,
+    exclusions: decisions.exclusions.filter(id => ids.has(id)),
     decidedRoundRobinMaps,
   };
 }
@@ -151,4 +185,9 @@ function sanitizeDecidedRoundRobinMaps(
 /** その大会の回戦数。試合グラフから数えるので league (節) でも破綻しない */
 export function stageCountOf(matches: TournamentMatch[]): number {
   return matches.reduce((max, m) => Math.max(max, m.stage + 1), 0);
+}
+
+/** 運営BOT の表示名。未指定なら既定名 */
+export function botDisplayName(bot: { name: string | null }): string {
+  return bot.name ?? '運営BOT';
 }

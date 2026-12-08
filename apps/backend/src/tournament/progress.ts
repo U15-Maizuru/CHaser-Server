@@ -6,6 +6,7 @@ import type {
 } from '@u15/ws-types';
 import { DEFAULT_LEAGUE_POINTS } from '@u15/ws-types';
 import { qualifierKey, resolveGroupRank } from './qualifiers.js';
+import type { StandingsRankBy } from './standings.js';
 
 // 試合グラフの進行 (slot の解決・bye の自動確定・確定の取り消し) を行う純関数。
 // 入力の配列は破壊せず、常に新しい配列を返す。
@@ -22,6 +23,10 @@ export interface ResolveContext {
   leaguePoints?:       LeaguePoints;
   /** 運営が差し替えた決勝進出者 (キーは `"<group>:<rank>"`) */
   qualifierOverrides?: Record<string, string | null>;
+  /** 順位の付け方。予選リーグは勝ち点制、BOT対戦予選はポイント制 */
+  rankBy?:             StandingsRankBy;
+  /** 運営が最終決定確認リストから削除した参加者。順位表から除いて繰り上げる */
+  qualifierExclusions?: readonly string[];
   /**
    * 大会運営を開始しているか (`TournamentState.startedAt !== null`)。**省略時は true。**
    *
@@ -101,6 +106,8 @@ function resolveSlot(
       return resolveGroupRank(
         groupIds, groupMatches, ctx.leaguePoints ?? DEFAULT_LEAGUE_POINTS, ref.rank,
         ctx.qualifierOverrides?.[qualifierKey(ref.group, ref.rank)],
+        ctx.rankBy ?? 'league-points',
+        ctx.qualifierExclusions ?? [],
       );
     }
     case 'winner-of': {

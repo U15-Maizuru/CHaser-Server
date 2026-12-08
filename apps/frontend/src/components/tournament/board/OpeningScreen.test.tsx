@@ -16,10 +16,10 @@ function person(i: number, extra: Partial<ResolvedParticipant> = {}): ResolvedPa
 
 function state(format: TournamentFormat, participants: ResolvedParticipant[]): TournamentStatePayload {
   return {
-    tournamentId: 'cup', name: 'テスト杯',
+    tournamentId: 'cup', name: 'テスト杯', ruleSet: 'maizuru',
     match: { doubleMode: false }, stage: stageRulesFor(format),
     participants, matches: [], standings: null, groups: null, qualifiers: null,
-    stageMaps: [], thirdPlaceMapId: null, mapGuide: { next: null, usages: [], randomUses: [] }, stageLabels: [],
+    qualifierCandidates: null, stageMaps: [], thirdPlaceMapId: null, mapGuide: { next: null, usages: [], randomUses: [] }, stageLabels: [],
     qualifiersConfirmed: false,
     displayView: 'opening', openingStartedAt: null, bracketView: 'auto', groupView: 'auto',
     autoPlay: { enabled: false, loop: false, announce: false, tieBreak: 'pause', stoppedReason: null },
@@ -69,7 +69,9 @@ describe('OpeningScreen', () => {
   });
 
   it('出場者がいなければタイトルのまま止まる', () => {
-    const s = { ...state('single-elimination', []), openingStartedAt: Date.now() - 600_000 };
+    // 運営BOT はエントリーではないので数えない
+    const people = [person(1, { name: '運営BOT', isBot: true })];
+    const s = { ...state('bot-then-bracket', people), openingStartedAt: Date.now() - 600_000 };
     render(<OpeningScreen state={s} displayTitle="U15 大会" />);
     expect(step()).toBe('title');
     expect(stepAt(600_000, false)).toBe('title');
