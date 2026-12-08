@@ -2,6 +2,7 @@ import { readAppLocation } from './lib/appMode';
 import { ControlMode }     from './components/ControlMode';
 import { DisplayMode }     from './components/DisplayMode';
 import { ManualMode }      from './components/ManualMode';
+import { ReplayMode }      from './components/ReplayMode';
 import { MapEditorMode }   from './components/MapEditorMode';
 import { ErrorBoundary }   from './components/ErrorBoundary';
 import { Lobby }           from './components/Lobby';
@@ -25,6 +26,8 @@ export default function App() {
       return <ErrorBoundary><ManualMode wsUrl={WS_URL} roomId={roomId} slot={slot} /></ErrorBoundary>;
     case 'mapEditor':
       return <ErrorBoundary><MapEditorMode httpBase={HTTP_BASE} roomId={roomId} mapId={mapId} /></ErrorBoundary>;
+    case 'replay':
+      return <ErrorBoundary><ReplayMode wsUrl={WS_URL} httpBase={HTTP_BASE} roomId={roomId} /></ErrorBoundary>;
     case 'control':
       return <ErrorBoundary><ControlMode wsUrl={WS_URL} httpBase={HTTP_BASE} roomId={roomId} /></ErrorBoundary>;
   }

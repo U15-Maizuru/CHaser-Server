@@ -26,3 +26,12 @@ export function openMapEditorWindow(roomId: string, mapId: string | null): void 
   if (window.electronAPI) { void window.electronAPI.openMapEditorWindow(mapId); return; }
   openInTab(roomId, 'mapEditor', `mapEditor-${roomId}-${mapId ?? 'new'}`, { mapId });
 }
+
+/**
+ * リプレイの操作窓。コントロール画面のフッターから開く。
+ * 開いても何も再生しない — 見るゲームは窓の中で選ぶか、呼び出し側が replay_load で先に頼む。
+ */
+export function openReplayWindow(roomId: string): void {
+  if (window.electronAPI) { void window.electronAPI.openReplayWindow(); return; }
+  openInTab(roomId, 'replay', `replay-${roomId}`);
+}

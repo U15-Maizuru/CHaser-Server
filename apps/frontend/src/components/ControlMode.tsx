@@ -12,7 +12,7 @@ import { useControlServerSync } from '../hooks/useControlServerSync';
 import {
   downloadMapFile, deleteMusicFile, deleteSoundFile, fetchCurrentMap, saveMapToLibrary, uploadMusic, uploadSound,
 } from '../lib/api';
-import { openMapEditorWindow } from '../lib/appWindows';
+import { openMapEditorWindow, openReplayWindow } from '../lib/appWindows';
 import { Splash } from '../ui';
 import { StartupDialog } from './StartupDialog';
 import { MainWindow } from './MainWindow';
@@ -219,6 +219,7 @@ export function ControlMode({ wsUrl, httpBase, roomId }: { wsUrl: string; httpBa
           onReset={state.requestReset}
           onOpenMapLibrary={() => setShowMapLibrary(true)}
           onOpenProgramLibrary={() => setShowProgramLibrary(true)}
+          onOpenReplay={() => openReplayWindow(roomId)}
           onOpenSettings={() => setShowSettings(true)}
           onToggleFullscreen={window.electronAPI
             ? () => void window.electronAPI?.toggleDisplayFullscreen()

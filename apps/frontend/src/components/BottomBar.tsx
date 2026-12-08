@@ -15,6 +15,7 @@ interface Props {
   onReset:              () => void;
   onOpenMapLibrary:     () => void;
   onOpenProgramLibrary: () => void;
+  onOpenReplay:         () => void;
   onOpenSettings:       () => void;
   onToggleFullscreen?:  () => void;  // Electron ローカル起動時のみ
 }
@@ -24,14 +25,14 @@ interface Props {
 // 3つのクラスタで役割を分ける:
 //   左   = その場面の作業 — 準備画面ではライブラリの整理とリセット、それ以外では中断・リセット
 //   中央 = 「次の一手」   — 状況に応じて常に1つだけ排他的に表示する
-//   右   = 常時使えるもの — 道具 (設定・全画面) と接続状態
+//   右   = 常時使えるもの — 道具 (リプレイ・設定・全画面) と接続状態
 //
 // **壊す操作 (リセット・中断) は左に置く。** 進める主ボタン (中央) とも、何度でも押す道具 (右) とも
 // 離しておくため。右に置いていた頃は「設定」「全画面」の隣で、押し間違えやすかった。
 export function BottomBar({
   isConnected, status,
   onStart, onNextRound, onRepeat, onReset,
-  onOpenMapLibrary, onOpenProgramLibrary,
+  onOpenMapLibrary, onOpenProgramLibrary, onOpenReplay,
   onOpenSettings, onToggleFullscreen,
 }: Props) {
   const allReady = status.clients.every(c => c.state === 'ready');
@@ -99,6 +100,7 @@ export function BottomBar({
 
       {/* 右: フェーズに関係なく常に使えるもの */}
       <div style={s.rightCluster}>
+        <Button onClick={onOpenReplay} title="保存されたゲームを対戦表示で再生する (操作窓を開く)">リプレイ...</Button>
         <Button onClick={onOpenSettings}>設定</Button>
         {onToggleFullscreen && (
           <Button
