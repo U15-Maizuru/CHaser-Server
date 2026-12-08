@@ -63,7 +63,21 @@ export interface TournamentCommands {
   setAutoPlay: (
     enabled: boolean, loop?: boolean, announce?: boolean, tieBreak?: AutoPlayTieBreak,
   ) => void;
-  /** 準備を取り消す (開始前の試合)。matchId を省くと準備中の試合を */
+  /**
+   * 同時に走らせる試合の数 (レーン数)。1 なら1試合ずつ順に実行する。
+   *
+   * 2 以上にできるのは BOT対戦予選のある大会だけで、どのレーンも空いているときだけ変えられる。
+   * 増やしたぶんは専用のルームと待ち受けポートを取るので、断られる理由は error で返る
+   */
+  setLaneCount: (count: number) => void;
+  /** 空いているレーンへ、次に実施すべき試合をまとめて配る */
+  armNext:  () => void;
+  /**
+   * 準備済みのレーンをまとめて開始する。副レーンにはコントロール窓が無いので、
+   * 並列実行中の「ゲームスタート」はこれで押す
+   */
+  startLanes: () => void;
+  /** 準備を取り消す (開始前の試合)。matchId を省くと準備中のレーンをすべて */
   cancelArm:  (matchId?: string) => void;
   rescan:   () => void;
 }
@@ -282,6 +296,10 @@ export function useGameState(wsUrl: string, roomId: string): GameStateHook {
         send({ type: 'tournament_set_group_view', payload: { view } }),
       setAutoPlay: (enabled, loop, announce, tieBreak) =>
         send({ type: 'tournament_set_auto_play', payload: { enabled, loop, announce, tieBreak } }),
+      setLaneCount: (count) =>
+        send({ type: 'tournament_set_lane_count', payload: { count } }),
+      armNext:  ()                    => send({ type: 'tournament_arm_next' }),
+      startLanes: ()                  => send({ type: 'tournament_start_lanes' }),
       cancelArm:  (matchId)           => send({ type: 'tournament_cancel_arm', payload: matchId ? { matchId } : {} }),
       rescan:   ()                    => send({ type: 'tournament_rescan' }),
     },

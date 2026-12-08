@@ -183,7 +183,7 @@ describe('BotStageBoard', () => {
     expect(rows[1]!.children[3]!.textContent).toBe('-3');
   });
 
-  it('対戦は終わったが確定前の人を「結果確認中」にする', () => {
+  it('対戦は終わったが確定前の人を「結果確認中」にする (並列実行では何人も同時にこうなる)', () => {
     // レーンは確定するまで armed のままなので、armedMatchId が指したままでも
     // 「▶ 対戦」ではなく確定待ちとして出す
     const s = state(0, { armedMatchId: 'B-M1' });
