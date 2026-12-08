@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGameState } from './useGameState';
+import { useLobby } from './useLobby';
 
 /** 開閉をテストから操る WebSocket。close() の通知は本物と同じく遅れて届く */
 class FakeSocket {
@@ -32,6 +33,7 @@ const types = (s: FakeSocket) => s.sent.map(m => (JSON.parse(m) as { type: strin
 
 const HOOKS: [string, () => { isConnected: boolean }, string[]][] = [
   ['useGameState', () => useGameState('ws://x', 'r1'), ['join_room']],
+  ['useLobby',     () => useLobby('ws://x'),           ['list_rooms']],
 ];
 
 describe.each(HOOKS)('%s の接続', (_name, hook, greeting) => {
