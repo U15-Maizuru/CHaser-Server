@@ -59,6 +59,17 @@ describe('shuffledSeedOrder', () => {
     expect(shuffledSeedOrder(def({ schedule: { pairs: [['p1', 'p2']] } }))).toBeNull();
   });
 
+  it('BOT対戦予選は組み合わせが無いので null', () => {
+    const bot = def({
+      stage: {
+        format: 'bot-then-bracket', advanceCount: 4, thirdPlaceMatch: false,
+        bot: { program: null, participantSide: 0 },
+        qualifyingDoubleMode: false,
+        map: { catalogId: null, bracketStages: [] },
+      },
+    } as unknown as Partial<TournamentDefinition>);
+    expect(shuffledSeedOrder(bot)).toBeNull();
+  });
 });
 
 describe('withSeedOrder', () => {
