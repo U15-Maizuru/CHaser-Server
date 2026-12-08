@@ -115,7 +115,10 @@ export function TeamSetupPanel({ slot, label, color, bgColor, darkColor, info, l
               onChange={e => { if (e.target.value) onSetType('app', undefined, { code: e.target.value }); }}
             >
               <option value="">参加者を選ぶ…</option>
-              {[...participantCodes]
+              {/* 大会の参加者のコードは保存してある全大会のぶんが届くので、繋がっている人だけ出す
+                  (練習会のコードは繋がっていなくても出す) */}
+              {participantCodes
+                .filter(c => c.connected || c.tournamentId === undefined || c.code === info.appCode)
                 .sort((a, b) => Number(b.connected) - Number(a.connected))
                 .map(c => (
                   <option key={c.code} value={c.code}>

@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import type { InlineMapData } from '@u15/ws-types';
 import { fetchMapCatalogData } from '../lib/api';
 
-// ライブラリの1件を room に紐付けずプレビューするフック。マップ管理画面からの手動プレビューで使う。
+// ライブラリの1件を room に紐付けずプレビューするフック。大会 standby のマップ枠と、
+// マップ管理画面からの手動プレビューの両方で使う。
 //
-// mapId が変わるたびに取り直す。null は「プレビュー対象なし」(プレビュー解除中) を表し、
-// その間はフェッチしない。
+// mapId が変わるたびに取り直す。null は「プレビュー対象なし」(回戦がランダム生成、
+// またはプレビュー解除中) を表し、その間はフェッチしない。
 
 export interface MapCatalogPreview {
   data:        InlineMapData;

@@ -6,8 +6,8 @@ describe('readAppLocation', () => {
     expect(readAppLocation('').roomId).toBeNull();
   });
 
-  it('Electron が組み立てる3つの mode をそのまま読む', () => {
-    for (const mode of ['display', 'control', 'manual'] as const) {
+  it('Electron が組み立てる4つの mode をそのまま読む', () => {
+    for (const mode of ['display', 'control', 'manual', 'tournament'] as const) {
       expect(readAppLocation(`?room=local&mode=${mode}`).mode).toBe(mode);
     }
   });
@@ -31,6 +31,7 @@ describe('appWindowTitle', () => {
   it('用途を先頭に置く (タスクバー・タブは末尾から削られるため)', () => {
     expect(titleOf('?room=local&mode=display')).toBe('対戦表示 — CHaser Server');
     expect(titleOf('?room=local&mode=control')).toBe('コントロール — CHaser Server');
+    expect(titleOf('?room=local&mode=tournament')).toBe('大会運営 — CHaser Server');
   });
 
   it('手動操作はスロットまで出す (COOL と HOT で2枚開く)', () => {
@@ -47,7 +48,7 @@ describe('appWindowTitle', () => {
     const titles = [
       '?room=local&mode=display',
       '?room=local&mode=control',
-      '?room=local&mode=replay',
+      '?room=local&mode=tournament',
       '?room=local&mode=manual&slot=0',
       '?room=local&mode=manual&slot=1',
     ].map(titleOf);

@@ -9,9 +9,9 @@
  *
  * モジュールのトップレベルで読むとテストから差し替えられないため、関数にしてある。
  */
-export type AppMode = 'display' | 'control' | 'manual' | 'mapEditor' | 'replay';
+export type AppMode = 'display' | 'control' | 'manual' | 'tournament' | 'mapEditor' | 'replay';
 
-const MODES: readonly AppMode[] = ['display', 'control', 'manual', 'mapEditor', 'replay'];
+const MODES: readonly AppMode[] = ['display', 'control', 'manual', 'tournament', 'mapEditor', 'replay'];
 
 export interface AppLocation {
   /** ルーム指定なし = ロビー (Web サービスモード) */
@@ -42,6 +42,7 @@ const MODE_LABEL: Record<AppMode, string> = {
   display:    '対戦表示',
   control:    'コントロール',
   manual:     '手動操作',
+  tournament: '大会運営',
   mapEditor:  'マップエディタ',
   replay:     'リプレイ操作',
 };

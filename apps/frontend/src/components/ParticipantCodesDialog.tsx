@@ -6,7 +6,7 @@ import { confirmDialog } from '../lib/nativeDialog';
 import { printParticipantCodes } from '../lib/participantCodePrint';
 
 interface Props {
-  /** 参加コードの一覧 */
+  /** 参加コードの一覧。大会の参加者のぶんも届くが、ここでは練習会のコードだけを扱う */
   entries:   ParticipantCodeStatus[];
   /** 参加アプリが繋ぐ先として案内するアドレス (このPCの IP と WebSocket のポート) */
   address:   string;
@@ -15,9 +15,11 @@ interface Props {
   onClose:   () => void;
 }
 
-// 参加コードの発行・取り消し・印刷。
+// 練習会 (大会を組まないとき) の参加コードの発行・取り消し・印刷。
+// 大会の参加者のコードは大会データの中にあり、運営パネルの「大会」タブの「参加コード...」で扱う。
 export function ParticipantCodesDialog({ entries, address, onIssue, onRevoke, onClose }: Props) {
   const [names, setNames] = useState('');
+  const practice = entries.filter(e => e.tournamentId === undefined);
 
   const issue = () => {
     const list = names.split(/\r?\n/).map(n => n.trim()).filter(n => n !== '');
@@ -36,19 +38,20 @@ export function ParticipantCodesDialog({ entries, address, onIssue, onRevoke, on
 
   return (
     <Dialog
-      title="参加コード"
+      title="参加コード (練習会)"
       onClose={onClose}
       width={560}
       bodyStyle={body}
       footer={<>
-        <Button onClick={() => void printParticipantCodes(entries, address)} disabled={entries.length === 0}>印刷...</Button>
+        <Button onClick={() => void printParticipantCodes(practice, address)} disabled={practice.length === 0}>印刷...</Button>
         <Button onClick={onClose}>閉じる</Button>
       </>}
     >
       <Callout>
-        参加アプリ (CHaser Client) で対戦するときのコードです。参加アプリには
+        大会を組まずに参加アプリ (CHaser Client) で対戦するときのコードです。参加アプリには
         アドレス <b style={mono}>{address}</b> と参加コードを入れてもらいます。
         対戦の枠で「参加アプリ」を選ぶと、その参加者の PC で動くプログラムが呼び出されます。
+        大会の参加者のコードは、大会を保存すると付きます (運営パネルの「大会」タブの「参加コード...」)。
       </Callout>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -58,8 +61,8 @@ export function ParticipantCodesDialog({ entries, address, onIssue, onRevoke, on
       </div>
 
       <div style={list}>
-        {entries.length === 0 && <div style={hint}>まだ参加コードがありません</div>}
-        {entries.map(e => (
+        {practice.length === 0 && <div style={hint}>まだ参加コードがありません</div>}
+        {practice.map(e => (
           <div key={e.code} style={item}>
             <ConnectionDot connected={e.connected} />
             <span style={{ ...mono, width: 96 }}>{formatCode(e.code)}</span>
