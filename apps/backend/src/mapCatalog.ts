@@ -78,6 +78,29 @@ export function addMapCatalogEntry(displayName: string, tempPath: string): MapCa
   return entry;
 }
 
+/**
+ * 同じ中身のマップがライブラリに既にあればそれを返し、無ければ登録する。
+ *
+ * 大会のバックアップで取り込むたびに同じマップが増えていかないようにするためのもの
+ * (A→B→A と持ち回っても、各 PC のライブラリには1つずつしか入らない)。
+ * 中身が同じなら表示名は問わない。srcPath の原本は消さない。
+ */
+export function addMapCatalogEntryOnce(displayName: string, srcPath: string): MapCatalogEntry | null {
+  const body = fs.readFileSync(srcPath);
+  for (const e of listMapCatalogEntries()) {
+    try {
+      if (fs.readFileSync(e.mapPath).equals(body)) return e;
+    } catch { /* 読めないエントリは比較から外す */ }
+  }
+
+  store.ensureDir();
+  const tempPath = path.join(store.dir, `.import-${randomUUID()}.map`);
+  fs.copyFileSync(srcPath, tempPath);
+  const added = addMapCatalogEntry(displayName, tempPath);
+  if (!added) fs.rmSync(tempPath, { force: true });
+  return added;
+}
+
 /** マップエディタで組んだインラインデータを、既存の .map テキスト形式でカタログへ書き出して登録する。 */
 export function addMapCatalogEntryFromInline(displayName: string, data: InlineMapData): MapCatalogEntry {
   const id        = randomUUID();
