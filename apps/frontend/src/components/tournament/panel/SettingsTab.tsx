@@ -1,0 +1,76 @@
+import type { MapCatalogEntry, TournamentStatePayload } from '@u15/ws-types';
+import { hasBracket, isConsolationMatch } from '@u15/ws-types';
+import type { TournamentCommands } from '../../../hooks/useGameState';
+import { Field, Hint, Section, Select } from '../../../ui';
+import { AutoPlaySection } from './AutoPlaySection';
+
+// 運営中に触る設定。どれも「今やること」からは外れているのでこのタブに退避する。
+// 観戦画面の表示の切り替えは「表示」タブ (DisplayTab) に集めてある。
+
+export interface SettingsTabProps {
+  state:    TournamentStatePayload;
+  maps:     MapCatalogEntry[];
+  commands: TournamentCommands;
+}
+
+export function SettingsTab({ state, maps, commands }: SettingsTabProps) {
+  return (
+    <>
+      {hasBracket(state.stage.format) && state.stageMaps.length > 0 && (
+        <StageMapSection state={state} maps={maps} commands={commands} />
+      )}
+
+      <AutoPlaySection state={state} commands={commands} />
+    </>
+  );
+}
+
+/**
+ * 回戦ごとのマップ。
+ *
+ * 回戦名はバックエンドが組み立てた stageLabels を使う (UI 側で回戦数を数え直さない)。
+ */
+function StageMapSection({ state, maps, commands }: SettingsTabProps) {
+  // id を 'THIRD' と決め打ちしない — bracket.ts の命名に依存せず、敗者戦かどうかで見分ける
+  const thirdPlaceMatchId = state.matches.find(isConsolationMatch)?.id ?? null;
+
+  return (
+    <Section title="回戦ごとのマップ">
+      <Hint>
+        ここでの変更はこの大会の進行状態に保存され、次に「この試合を準備」したときから使われます。
+        準備済みの試合が同じ回戦なら、その場で読み直します。
+      </Hint>
+      {state.stageMaps.map((mapId, stage) => {
+        const label = state.stageLabels[stage] ?? `第${stage + 1}回戦`;
+        return (
+          <Field key={stage} label={label} labelWidth={88}>
+            <Select
+              aria-label={`${label} のマップ`}
+              value={mapId ?? ''}
+              onChange={e => commands.setStageMap(stage, e.target.value || null)}
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              <option value="">
+                大会の設定に従う（{state.stage.map.catalogId ? '固定マップ' : '毎回ランダム生成'}）
+              </option>
+              {maps.map(m => <option key={m.id} value={m.id}>{m.displayName}</option>)}
+            </Select>
+          </Field>
+        );
+      })}
+      {thirdPlaceMatchId && (
+        <Field label="3位決定戦" labelWidth={88}>
+          <Select
+            aria-label="3位決定戦のマップ"
+            value={state.thirdPlaceMapId ?? ''}
+            onChange={e => commands.setMatchMap(thirdPlaceMatchId, e.target.value || null)}
+            style={{ flex: 1, minWidth: 0 }}
+          >
+            <option value="">決勝と同じ</option>
+            {maps.map(m => <option key={m.id} value={m.id}>{m.displayName}</option>)}
+          </Select>
+        </Field>
+      )}
+    </Section>
+  );
+}
