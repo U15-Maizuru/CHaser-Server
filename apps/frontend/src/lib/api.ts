@@ -1,5 +1,5 @@
 import type {
-  CatalogEntry, InlineMapData, MapCatalogEntry, MapParams, ReplayListItem, SoundKey,
+  CatalogEntry, InlineMapData, MapCatalogEntry, MapParams, ReplayListItem, SoundKey, TournamentSummary,
 } from '@u15/ws-types';
 
 // バックエンドの HTTP API を叩く場所。
@@ -67,9 +67,14 @@ async function uploadFile(url: string, file: File): Promise<string | null> {
 
 // ── プログラムライブラリ ───────────────────────────────────────────────────
 
-export async function fetchPrograms(httpBase: string): Promise<CatalogEntry[]> {
+/** 登録順 (サーバーの返す順) のまま。大会運営の選択肢はこの順で出している */
+export async function fetchProgramEntries(httpBase: string): Promise<CatalogEntry[]> {
   const body = await getJson<{ entries: CatalogEntry[] }>(`${httpBase}/api/programs`);
-  return byNewest(body?.entries ?? []);
+  return body?.entries ?? [];
+}
+
+export async function fetchPrograms(httpBase: string): Promise<CatalogEntry[]> {
+  return byNewest(await fetchProgramEntries(httpBase));
 }
 
 export async function setProgramDemoEnabled(
@@ -106,9 +111,14 @@ export function deleteReplays(httpBase: string, file?: string): Promise<void> {
 
 // ── マップライブラリ ───────────────────────────────────────────────────────
 
-export async function fetchMaps(httpBase: string): Promise<MapCatalogEntry[]> {
+/** 登録順 (サーバーの返す順) のまま。大会運営の選択肢はこの順で出している */
+export async function fetchMapEntries(httpBase: string): Promise<MapCatalogEntry[]> {
   const body = await getJson<{ entries: MapCatalogEntry[] }>(`${httpBase}/api/maps`);
-  return byNewest(body?.entries ?? []);
+  return body?.entries ?? [];
+}
+
+export async function fetchMaps(httpBase: string): Promise<MapCatalogEntry[]> {
+  return byNewest(await fetchMapEntries(httpBase));
 }
 
 export function deleteMap(httpBase: string, id: string): Promise<void> {
@@ -123,7 +133,7 @@ export async function fetchCurrentMap(
   return body?.data ?? null;
 }
 
-/** ライブラリ内のマップ1件を room に紐付けず取得 (手動プレビュー用) */
+/** ライブラリ内のマップ1件を room に紐付けず取得 (standby プレビュー・手動プレビュー用) */
 export async function fetchMapCatalogData(
   httpBase: string, id: string,
 ): Promise<{ data: InlineMapData; displayName: string } | null> {
@@ -177,6 +187,21 @@ export async function downloadMapFile(
   a.click();
   URL.revokeObjectURL(url);
   return null;
+}
+
+// ── 大会ライブラリ ─────────────────────────────────────────────────────────
+
+/** 取り込めた大会と、読めなかったフォルダの理由。取れなければ両方とも空 */
+export async function fetchTournaments(
+  httpBase: string,
+): Promise<{ imported: TournamentSummary[]; errors: { id: string; message: string }[] }> {
+  const body = await getJson<{ imported?: TournamentSummary[]; errors?: { id: string; message: string }[] }>(
+    `${httpBase}/api/tournament`);
+  return { imported: body?.imported ?? [], errors: body?.errors ?? [] };
+}
+
+export function deleteTournament(httpBase: string, id: string): Promise<void> {
+  return send(`${httpBase}/api/tournament/${id}`, 'DELETE');
 }
 
 // ── ルーム内のカスタムライブラリ (.py) ─────────────────────────────────────
