@@ -11,12 +11,13 @@ import type {
   WsMessage,
 } from '@u15/ws-types';
 import {
-  displayViewAvailable, isByeMatch, hasBracket,
+  canRunInSideLane, connectsByTcp, displayViewAvailable, hasBotStage, isByeMatch, hasBracket, nextReadyMatches,
 } from '@u15/ws-types';
 import type { RoomManager } from '../RoomManager.js';
+import { PortPool } from '../network/PortPool.js';
 import {
-  TournamentError, commit, laneOfRoom, primaryLane, resolveFor,
-  type Binding,
+  TournamentError, armedMatchIds, commit, laneOfRoom, managerOf, primaryLane, resolveFor,
+  type Binding, type Lane,
 } from './binding.js';
 import {
   acknowledgeTie, armMatch, cancelArm, confirmResult, discardResult, pickLaneFor, reopenMatch,
@@ -31,7 +32,7 @@ import {
   assignProgram, loadTournament, readAllDefinitions, scanTournaments, type LoadedTournament,
 } from './TournamentStore.js';
 import { groupsOf } from './matchGraph.js';
-import { buildStatePayload } from './payload.js';
+import { buildStatePayload, resolveParticipants } from './payload.js';
 import { mapForStage } from './stageMaps.js';
 
 // 大会の進行と ServerManager の橋渡し。
@@ -42,13 +43,22 @@ import { mapForStage } from './stageMaps.js';
 // このクラスが持つのは「どの部屋でどの大会を運営中か」と配信だけ。個々の操作は
 // matchCommands / qualifierCommands / statusBridge / autoPlayRunner にある。
 //
-// 保存はグローバル (大会単位)、実行はレーン単位。1大会 ⇄ 1つのルームの双方向排他で、
-// レーンはそのルーム1本 (Binding.lanes)。
+// 保存はグローバル (大会単位)、実行はレーン単位。1大会 ⇄ 1つの主ルームの双方向排他で、
+// 並列実行するときは副レーンの部屋がそこにぶら下がる (Binding.lanes)。
 
 export { TournamentError } from './binding.js';
 
 /** bind 中はこの間隔でルームを touch し、TTL (30分) で消えるのを防ぐ */
 const KEEPALIVE_MS = 60_000;
+
+/**
+ * 同時に走らせる試合の数の上限。
+ *
+ * 実装上の限界ではなく**運用上の限界**。1レーンにつき対戦プログラム2本が起動し、
+ * 観戦画面もそのぶん盤面を描くので、増やすほど1試合あたりの描画も CPU も痩せる。
+ * 分割画面で盤面が読める大きさに収まるのもこのあたりまで。
+ */
+const MAX_LANES = 4;
 
 const AUTO_PLAY_OFF: TournamentAutoPlay = {
   enabled: false, loop: false, announce: false, tieBreak: 'pause', stoppedReason: null,
@@ -62,6 +72,13 @@ export interface OrchestratorDeps {
   /** 自動進行の乱数 (同点の抽選・デモモードの組み合わせシャッフル)。テストで固定するための穴 */
   random?: () => number;
   /**
+   * 並列実行の副レーンへ払い出す TCP ポートの範囲。**渡さないと並列実行できない。**
+   *
+   * ローカルモード (会場の Electron アプリ) だけが渡す。web モードのルームは
+   * RoomManager 自身の PortPool から出ており、そこへ二重に払い出すと衝突するため。
+   */
+  lanePortRange?: [number, number];
+  /**
    * 運営中の大会の顔ぶれが変わった (運営開始・終了)。運営画面の参加コードの一覧
    * (運営中の大会のぶんが先に並ぶ) を配り直すのに使う
    */
@@ -69,12 +86,18 @@ export interface OrchestratorDeps {
 }
 
 export class TournamentOrchestrator {
-  /** 運営中の部屋 → その Binding */
+  /** **レーンの部屋すべて**が引ける (主レーンも副レーンも同じ Binding を指す) */
   private readonly byRoom    = new Map<string, Binding>();
-  /** 大会 → 運営中の部屋 */
+  /** 大会 → 主レーンの部屋 */
   private readonly roomOfCup = new Map<string, string>();
   private readonly env:      AutoPlayEnv;
+  /** 副レーン用のポート。RoomManager ではなくこちらが持ち、レーンを畳むときに返す */
+  private readonly lanePool: PortPool | null;
+
   constructor(private readonly deps: OrchestratorDeps) {
+    this.lanePool = deps.lanePortRange
+      ? new PortPool(deps.lanePortRange[0], deps.lanePortRange[1])
+      : null;
     this.env = {
       rm:      deps.rm,
       publish: roomId => this.publish(roomId),
@@ -160,7 +183,7 @@ export class TournamentOrchestrator {
       roomId,
       tournamentId,
       loaded,
-      // レーンは bind した部屋そのもの
+      // 主レーンは bind した部屋そのもの。副レーンは setLaneCount で後から足す
       lanes: [{
         roomId,
         primary:      true,
@@ -213,6 +236,13 @@ export class TournamentOrchestrator {
   handleRoomDestroyed(roomId: string): void {
     const b = this.byRoom.get(roomId);
     if (!b) return;
+    const lane = laneOfRoom(b, roomId);
+    // 副レーンの部屋が消えただけなら、そのレーンを畳んで運営は続ける
+    if (lane && !lane.primary) {
+      this.removeLane(b, lane);
+      this.publish(b.roomId);
+      return;
+    }
     this.detach(b);
   }
 
@@ -224,9 +254,157 @@ export class TournamentOrchestrator {
   private detach(b: Binding): void {
     clearInterval(b.keepalive);
     clearTimer(b);
+    // 副レーンは大会に紐づく実行環境なので、運営を終えるときに畳む
+    for (const lane of [...b.lanes]) if (!lane.primary) this.removeLane(b, lane);
     this.byRoom.delete(b.roomId);
     this.roomOfCup.delete(b.tournamentId);
     this.deps.onBindingsChanged?.();
+  }
+
+  // ── レーン ────────────────────────────────────────────────────────────────
+
+  /**
+   * 同時に走らせる試合の数を変える。増やすと副レーンの部屋と TCP ポート対を確保する。
+   *
+   * **どのレーンも空いているときにしか変えられない** — 走っている対戦の足元で部屋を
+   * 消すことになるため。2 以上にできるのは BOT対戦予選のある大会だけで、増やした
+   * 副レーンには予選試合しか流れない (canRunInSideLane)。
+   */
+  setLaneCount(roomId: string, count: number): void {
+    const b = this.require(roomId);
+    const n = Math.floor(count);
+    if (!Number.isFinite(n) || n < 1 || n > MAX_LANES) {
+      throw new TournamentError(`同時に行える試合数は 1〜${MAX_LANES} です`);
+    }
+    if (n === b.lanes.length) return;
+    if (n > 1 && !hasBotStage(b.loaded.def.stage.format)) {
+      throw new TournamentError('同時に複数の試合を行えるのは BOT対戦予選のある大会だけです');
+    }
+    // TCP でつなぐ大会は、参加者が「どのポートへつなぐか」を試合ごとに案内される。レーンごとに
+    // ポートの組が違うと、同時に何人もへ別々のポートを伝えることになり取り違える
+    if (n > 1 && resolveParticipants(b.loaded).some(p => connectsByTcp(b.loaded.def.match, p))) {
+      throw new TournamentError('参加者が TCP でつなぐ大会は、1試合ずつ行います');
+    }
+    if (b.lanes.some(l => l.armedMatchId !== null)) {
+      throw new TournamentError('準備中・対戦中の試合があります。先に終えるか取り消してください');
+    }
+
+    while (b.lanes.length < n) this.addLane(b);
+    while (b.lanes.length > n) this.removeLane(b, b.lanes[b.lanes.length - 1]!);
+    this.publish(b.roomId);
+  }
+
+  /**
+   * 空いているレーンへ、次に実施すべき試合をまとめて配る。
+   *
+   * 並列にできる試合 (BOT対戦予選) があるならそれを空きぶん配り、無ければ
+   * 次の1試合だけを準備する。**両者を混ぜない** — 主戦場の試合は単独で行う。
+   */
+  async armNext(roomId: string): Promise<void> {
+    const b      = this.require(roomId);
+    const format = b.loaded.def.stage.format;
+    const busy   = armedMatchIds(b);
+    const idle   = b.lanes.filter(l => l.armedMatchId === null);
+    if (idle.length === 0) return;
+
+    const parallel = nextReadyMatches(b.loaded.state.matches, idle.length, {
+      busyIds: busy,
+      canRun:  m => canRunInSideLane(format, m),
+    });
+    if (parallel.length > 0) {
+      for (const [i, match] of parallel.entries()) {
+        await armMatch(this.env, b, idle[i]!, match.id);
+      }
+      return;
+    }
+
+    // 並列にできる試合が無い → 次の1試合を。pickLaneFor が
+    // 「他のレーンが空いているか」を見て断ってくれる
+    const next = nextReadyMatches(b.loaded.state.matches, 1, { busyIds: busy })[0];
+    if (next) await armMatch(this.env, b, pickLaneFor(b, next.id), next.id);
+  }
+
+  /**
+   * 準備済みのレーンをまとめて開始する。
+   *
+   * **副レーンにはコントロール窓が無い** (窓は主レーンの部屋にしか開かない) ので、
+   * 並列実行中の「ゲームスタート」はここが代わりに押す。準備できていないレーンは飛ばす。
+   *
+   * requestStart は対戦が終わるまで返らないので待たない — 進行は status イベントが運ぶ。
+   */
+  startLanes(roomId: string): void {
+    const b = this.require(roomId);
+    for (const lane of b.lanes) {
+      if (lane.armedMatchId === null) continue;
+      void managerOf(this.env, lane.roomId)?.requestStart();
+    }
+  }
+
+  /**
+   * 副レーンを1本足す。専用の部屋と TCP ポート対を確保して status を橋渡しする。
+   *
+   * 部屋は RoomManager に**固定ポートで**作らせる (ポートはこちらの PortPool が持つ) ので、
+   * 畳むときはこちらでポートを返す — RoomManager 側の自動解放は web モードの
+   * プールぶんだけを見ており、こちらのぶんは知らない。
+   */
+  private addLane(b: Binding): void {
+    if (!this.lanePool) throw new TournamentError('このモードでは同時実行できません');
+
+    const p0 = this.lanePool.alloc();
+    const p1 = this.lanePool.alloc();
+    if (p0 === null || p1 === null) {
+      if (p0 !== null) this.lanePool.release(p0);
+      if (p1 !== null) this.lanePool.release(p1);
+      throw new TournamentError('同時実行に使える待ち受けポートが足りません');
+    }
+
+    const roomId = `${b.roomId}-lane${b.lanes.length}`;
+    const room   = this.deps.rm.createRoom(roomId, [p0, p1]);
+    if (!room) {
+      this.lanePool.release(p0);
+      this.lanePool.release(p1);
+      throw new TournamentError('同時実行用のルームを作成できませんでした');
+    }
+
+    const listener = (st: ServerStatusPayload) => this.onServerStatus(roomId, st);
+    room.manager.on('status', listener);
+    b.lanes.push({
+      roomId,
+      primary:      false,
+      armedMatchId: null,
+      lastStatus:   room.manager.getStatus(),
+      autoTimer:    null,
+      listener,
+    });
+    this.byRoom.set(roomId, b);
+
+    // 主レーンの bind と同じ初期化 (デモ・リピートと排他にし、最初の回戦のマップを出す)
+    room.manager.setDemoMode(false);
+    room.manager.setRepeatMode(false);
+    const firstMap = mapForStage(b.loaded, 0);
+    if (firstMap) room.manager.loadMap(firstMap);
+  }
+
+  /** 副レーンを畳む。主レーンには効かない */
+  private removeLane(b: Binding, lane: Lane): void {
+    if (lane.primary) return;
+    if (lane.autoTimer) {
+      clearTimeout(lane.autoTimer);
+      lane.autoTimer = null;
+    }
+    const room = this.deps.rm.getRoom(lane.roomId);
+    room?.manager.off('status', lane.listener);
+    // 先に外しておく。destroyRoom が handleRoomDestroyed を呼び返すので、
+    // ここが残っているとレーンを二重に畳もうとする
+    this.byRoom.delete(lane.roomId);
+    b.lanes = b.lanes.filter(l => l !== lane);
+
+    const ports = room?.ports;
+    this.deps.rm.destroyRoom(lane.roomId);
+    if (ports) {
+      this.lanePool?.release(ports[0]);
+      this.lanePool?.release(ports[1]);
+    }
   }
 
   // ── 運営コマンド ──────────────────────────────────────────────────────────
@@ -454,6 +632,9 @@ export class TournamentOrchestrator {
   /**
    * 配信する。**状態が変わる操作は必ずここを通る**ので、自動進行の次の一手も
    * ここで予約する (操作ごとに書いて回ると必ず1つ書き漏らす)。
+   *
+   * 並列実行中は**全レーンの部屋へ同じものを配る。** 分割画面の観戦窓は各レーンの部屋へ
+   * join して盤面を受け取るので、大会の状態もそこへ届かないと表を出せない。
    */
   private publish(roomId: string): void {
     const b = this.byRoom.get(roomId);

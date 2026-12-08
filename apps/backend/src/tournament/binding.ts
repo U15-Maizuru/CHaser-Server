@@ -24,7 +24,10 @@ import { resolveContextOf } from './matchGraph.js';
 export class TournamentError extends Error {}
 
 /**
- * 対戦を実行する場所。`lanes[0]` が主レーンで、大会を bind した部屋そのもの。
+ * 対戦を実行する場所。**同時に走らせる試合の数だけ持つ。**
+ *
+ * `lanes[0]` が主レーンで、大会を bind した部屋そのもの。副レーンは運営が並列数を
+ * 指定したときに作る追加の部屋で、BOT対戦予選の予選試合だけを流す (`canRunInSideLane`)。
  *
  * **「今その場所で何が起きているか」だけをレーンに持たせる。** 試合グラフ (`loaded`) と
  * 自動進行の設定 (`autoPlay`) は大会に1つ — レーンごとに持つと結果の書き戻し先が分かれて
@@ -33,7 +36,7 @@ export class TournamentError extends Error {}
 export interface Lane {
   /** このレーンが対戦に使う部屋。観戦画面はここへ join して盤面を受け取る */
   roomId:       string;
-  /** 主レーンか (= 大会を bind した部屋) */
+  /** 主レーンか。副レーンは運営が並列数を下げたときに破棄される */
   primary:      boolean;
   /** このレーンで準備中・対戦中の試合 */
   armedMatchId: string | null;
@@ -49,7 +52,7 @@ export interface Binding {
   roomId:       string;
   tournamentId: string;
   loaded:       LoadedTournament;
-  /** 対戦を実行するレーン。要素は主レーン1つ */
+  /** 対戦を実行するレーン。`lanes[0]` が主レーン。並列実行しなければ要素1つ */
   lanes:        Lane[];
   /** 観戦画面に出すもの。運営席の表示とは独立 (レーンと同じくプロセス内の状態) */
   displayView:  TournamentDisplayView;
@@ -76,7 +79,10 @@ export function managerOf(env: CommandEnv, roomId: string) {
   return env.rm.getRoom(roomId)?.manager;
 }
 
-/** 主レーン。大会全体に効く一手 (決勝進出者の確定・デモの作り直し) はここで行う */
+/**
+ * 主レーン。**決勝トーナメントと、大会全体に効く一手はここでしか行わない**
+ * (決勝進出者の確定・デモの作り直し)。副レーンが同じ判断を二重に出さないための基準点。
+ */
 export function primaryLane(b: Binding): Lane {
   return b.lanes[0]!;
 }

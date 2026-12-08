@@ -43,7 +43,7 @@ describe('運営 PC 以外から届いたメッセージ', () => {
     expect(judgeMessage('local', false, { type: 'list_rooms' })).toBe('allow');
     expect(judgeMessage('local', false, setCpu)).toBe('deny');
     expect(judgeMessage('local', false, { type: 'request_start' })).toBe('deny');
-    expect(judgeMessage('local', false, { type: 'tournament_rescan' })).toBe('deny');
+    expect(judgeMessage('local', false, { type: 'tournament_arm_next' })).toBe('deny');
     expect(judgeMessage('local', false, { type: 'participant_codes_issue', payload: { names: ['x'] } })).toBe('deny');
     // 観戦画面も同じ処理で一覧を求めてくるので、断らずに黙って捨てる
     expect(judgeMessage('local', false, { type: 'participant_codes_request' })).toBe('ignore');

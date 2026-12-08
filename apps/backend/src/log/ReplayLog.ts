@@ -101,7 +101,7 @@ export function deleteReplayFiles(file?: string, dir = replayDir()): number {
   return deleted;
 }
 
-/** 日時 + 部屋 + ゲーム番号。複数の部屋で同時に始まっても部屋名で区別がつく (openGameLog と同じ理由) */
+/** 日時 + 部屋 + ゲーム番号。並列実行でも部屋名で区別がつく (openGameLog と同じ理由) */
 export function replayFileName(record: Pick<ReplayRecord, 'recordedAt' | 'roomId' | 'round'>): string {
   const timestamp = record.recordedAt.replace(/[:.]/g, '-');
   const safeRoom  = record.roomId.replace(/[^A-Za-z0-9_-]/g, '_');

@@ -103,6 +103,15 @@ export class TournamentMessageDispatch {
             msg.payload.tieBreak,
           ));
         break;
+      case 'tournament_set_lane_count':
+        this.tournament(ws, t => t.setLaneCount(roomId, msg.payload.count));
+        break;
+      case 'tournament_arm_next':
+        this.tournamentAsync(ws, t => t.armNext(roomId));
+        break;
+      case 'tournament_start_lanes':
+        this.tournament(ws, t => t.startLanes(roomId));
+        break;
       case 'tournament_cancel_arm':
         this.tournament(ws, t => t.cancelArm(roomId, msg.payload.matchId));
         break;

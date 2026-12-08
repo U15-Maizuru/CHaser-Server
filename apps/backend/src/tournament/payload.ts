@@ -110,6 +110,7 @@ export function buildStatePayload(
   autoPlay: TournamentAutoPlay = {
     enabled: false, loop: false, announce: false, tieBreak: 'pause', stoppedReason: null,
   },
+  // 並列実行していない大会 (と、レーンを気にしないテスト) のための既定値。
   // 主レーン1本 = bind した部屋そのもの
   lanes: TournamentLane[] = [{ roomId: boundRoomId, primary: true, armedMatchId }],
   bracketView: TournamentBracketView = 'auto',
