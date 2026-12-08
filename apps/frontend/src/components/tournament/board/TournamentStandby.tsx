@@ -1,5 +1,8 @@
-import type { TournamentStatePayload } from '@u15/ws-types';
+import type { TournamentMatch, TournamentStatePayload } from '@u15/ws-types';
+import { hasQualifying, isTableDisplayView } from '@u15/ws-types';
 import { BracketView } from './BracketView';
+import { GroupIntroBoard } from './GroupIntroBoard';
+import { QualifyingView, QUALIFYING_LABEL, type QualifyingPhase } from './QualifyingView';
 import { LeagueTable } from './LeagueTable';
 import { screenFrame } from './screenFrame';
 import { lastConfirmedMatch, matchSideLabels, winnerOf } from '../../../lib/tournamentResult';
@@ -18,9 +21,37 @@ import {
 export interface TournamentStandbyProps {
   state:        TournamentStatePayload;
   displayTitle: string;
+  /** 予選ありのとき、いま出すもの (運営パネルの指定 + 自動追従の結果) */
+  groupPhase?:  QualifyingPhase;
+  /**
+   * 予選が終わった直後の据え置き中。最終試合のカード自体は出し続けたまま、
+   * ラベルだけ「予選リーグ 最終結果」に差し替える (勝者・スコアまで消すと、
+   * 最後の試合だけ結果を見せずに表へ飛んだように見える)
+   */
+  holdingGroupResult?: boolean;
 }
 
-export function TournamentStandby({ state, displayTitle }: TournamentStandbyProps) {
+/**
+ * 見出しの「たった今終わった試合」カードに出してよいか。
+ *
+ * 予選ありの大会は、決勝進出者を確定した瞬間に `groupPhase` が 'groups' → 'bracket' へ
+ * 切り替わる (holdingGroupResult は false に戻る) が、`lastConfirmedMatch` はまだ
+ * 「予選の最終試合」を指したまま — 決勝側の試合はまだ1つも確定していないため。
+ * ここで弾かないと、決勝トーナメント表に切り替わった直後だけ予選の最終試合のカードが
+ * 居残って見える。**予選の試合 (`group` あり) は予選表を出している間だけ、
+ * 決勝の試合 (`group` 無し) は決勝表を出している間だけ**、というふうに今出している面と
+ * 試合の所属を揃える
+ */
+function matchesDisplayedPhase(
+  m: TournamentMatch, hasGroups: boolean, groupPhase: QualifyingPhase | undefined,
+): boolean {
+  if (!hasGroups || !groupPhase) return true;
+  return groupPhase === 'groups' ? m.group !== undefined : m.group === undefined;
+}
+
+export function TournamentStandby({
+  state, displayTitle, groupPhase, holdingGroupResult = false,
+}: TournamentStandbyProps) {
   const lastConfirmed = lastConfirmedMatch(state);
   // 同点は confirmResult できない (再試合か審判裁定が要る) が、運営が「この結果で確定」で
   // 認めた (tieAcknowledged) 時点でスコアは観客に見せてよい。armedMatchId はまだこの試合を
@@ -28,7 +59,20 @@ export function TournamentStandby({ state, displayTitle }: TournamentStandbyProp
   // でないと運営が実際に再試合/裁定を選ぶまで、一つ前の試合の結果が居残って見える
   const armedTieAck = state.matches.find(m =>
     m.id === state.armedMatchId && m.status === 'awaiting_confirm' && m.tieAcknowledged);
-  const shown = armedTieAck ?? lastConfirmed;
+  const candidate = armedTieAck ?? lastConfirmed;
+  const finished = candidate && matchesDisplayedPhase(candidate, hasQualifying(state.stage.format), groupPhase)
+    ? candidate
+    : null;
+
+  // 運営が「この表を出す」と選んでいるときは、進行に合わせた表示ではないので、
+  // 直前の試合の結果 (見出しのカード・表の中の強調・リーグの絞り込み) は出さない。
+  // **予選の紹介画面 (showGroupIntro) の判定には実際の finished を使う** — ここで null に
+  // してしまうと、試合が済んだあとでも「まだ1試合も確定していない」扱いで紹介画面に戻る
+  const pinned = hasQualifying(state.stage.format) && (
+    isTableDisplayView(state.displayView)
+    || (groupPhase === 'groups' && state.groupView !== 'auto')
+  );
+  const shown = pinned ? null : finished;
 
   const winner   = shown ? winnerOf(state, shown) : null;
   // 「〜の勝ち」の一文だけでは勝因が伝わらない (何勝何敗だったのか、点差だったのか)。
@@ -42,6 +86,12 @@ export function TournamentStandby({ state, displayTitle }: TournamentStandbyProp
   // 金色になってしまう — 下のトーナメント表は変えずに、通常どおりの表示のままにする
   const bracketFinishedId = shown && shown === lastConfirmed ? shown.id : null;
 
+  // 予選が1試合も確定していない間だけ、星取表の代わりに紹介画面を出す。
+  // 1試合でも確定すればここは false になり、以降は通常の QualifyingView (星取表) に戻る
+  // (finished は上で「表示中の面と試合の所属が揃っているか」まで見ているので、
+  // 決勝側に切り替わった直後に予選の最終試合を拾って誤発火することもない)
+  const showGroupIntro = hasQualifying(state.stage.format) && groupPhase === 'groups' && !finished;
+
   return (
     <div style={s.root}>
       <div style={s.titleWrap}>
@@ -50,7 +100,13 @@ export function TournamentStandby({ state, displayTitle }: TournamentStandbyProp
         {shown ? (
           <div style={s.matchResultCard}>
             <div style={s.matchResultHead}>
-              <span style={s.resultLabel}>{shown.label}</span>
+              {/* 予選が終わった直後 (最終試合の確定〜決勝進出者の確定待ち) は、
+                  試合番号のラベルより「予選が終わった」ことのほうが観客に伝えるべき情報。
+                  ラベルを差し替えるだけで、勝者・スコアはそのまま最終試合のものを見せ続ける
+                  (差し替えてしまうと、最後の試合だけ結果を見せずに表へ飛ぶことになる) */}
+              <span style={s.resultLabel}>
+                {holdingGroupResult ? `${QUALIFYING_LABEL} 最終結果` : shown.label}
+              </span>
               {/* 所属は勝者名の上に小さく。「〜の勝ち」の一文は名前だけで組む。
                   勝者がいなくても set があれば (両者敗退ではなく) 引き分け — 数字を
                   比べさせず、一文で言い切る */}
@@ -100,7 +156,14 @@ export function TournamentStandby({ state, displayTitle }: TournamentStandbyProp
       </div>
 
       <div style={s.figure}>
-        {state.stage.format === 'league' ? (
+        {showGroupIntro ? (
+          <GroupIntroBoard state={state} />
+        ) : hasQualifying(state.stage.format) ? (
+          <QualifyingView
+            state={state} finishedMatchId={bracketFinishedId} phase={groupPhase}
+            bracketView={state.bracketView} groupView={state.groupView}
+          />
+        ) : state.stage.format === 'league' ? (
           <LeagueTable
             matches={state.matches}
             participants={state.participants}
@@ -113,7 +176,7 @@ export function TournamentStandby({ state, displayTitle }: TournamentStandbyProp
             matches={state.matches}
             participants={state.participants}
             finishedId={bracketFinishedId}
-            focusId={state.armedMatchId ?? shown?.id ?? null}
+            focusId={state.armedMatchId ?? finished?.id ?? null}
             view={state.bracketView}
             fit
           />

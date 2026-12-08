@@ -3,9 +3,9 @@ import type { CatalogEntry } from '@u15/ws-types';
 import { NAME_DISPLAYS, NAME_DISPLAY_LABELS, type NameDisplay } from '@u15/ws-types';
 import { fitSlots } from '../../../lib/bracketSlots';
 import { BG_ROOT, Button, ChipRow, EmptyState, Field, Hint, Section } from '../../../ui';
-import { newParticipant, type DraftParticipant, type TournamentDraft } from './draft';
+import { autoGroupsOf, newParticipant, type DraftParticipant, type TournamentDraft } from './draft';
 import { ParticipantRow } from './ParticipantRow';
-import { withBulkAdded, withMoved, withProgramSelected } from './participantList';
+import { withBulkAdded, withGroup, withMoved, withoutGroups, withProgramSelected } from './participantList';
 
 // 参加者の名簿。**上から順が選手番号**で、番号の小さい方が第1ゲームで先攻になる。
 
@@ -27,8 +27,9 @@ export function ParticipantEditor({ draft, programs, patch }: ParticipantEditorP
   const [bulk, setBulk]         = useState('');
   const [showBulk, setShowBulk] = useState(false);
 
-  const { participants } = draft;
-  const tcp = draft.connection === 'tcp';
+  const { participants, format } = draft;
+  const autoGroups = autoGroupsOf(draft);
+  const tcp        = draft.connection === 'tcp';
 
   /** 参加者を差し替え、手動組み合わせなら配置も追従させる */
   const update = (next: DraftParticipant[]) => {
@@ -55,6 +56,9 @@ export function ParticipantEditor({ draft, programs, patch }: ParticipantEditorP
       title={`参加者 (${participants.length}人)`}
       actions={
         <>
+          {format === 'group-then-bracket' && (
+            <Button size="sm" onClick={() => patch({ participants: withoutGroups(participants) })}>自動で振り分け直す</Button>
+          )}
           <Button size="sm" onClick={addOne}>+ 1人追加</Button>
           <Button size="sm" onClick={() => setShowBulk(v => !v)}>まとめて追加</Button>
         </>
@@ -69,6 +73,8 @@ export function ParticipantEditor({ draft, programs, patch }: ParticipantEditorP
         氏名を入れなければ、参加者一覧にはプレイヤー名を出します。
         参加者一覧は所属・氏名・プレイヤー名を並べ、対戦画面はプレイヤー名だけです。
         表への出し方は、下の「表の名前」で選べます。
+        {format === 'group-then-bracket'
+          && ' 予選リーグは選手番号順に蛇行 (A,B,B,A…) で振り分けます。個別に変えられます。'}
       </Hint>
 
       <Field label="表の名前">
@@ -103,9 +109,10 @@ export function ParticipantEditor({ draft, programs, patch }: ParticipantEditorP
       {participants.map((p, i) => (
         <ParticipantRow
           key={p.key} index={i} count={participants.length} participant={p}
-          draft={draft} programs={programs}
+          draft={draft} programs={programs} autoGroup={autoGroups[i] ?? 0}
           onPatch={q => update(participants.map((x, j) => (j === i ? { ...x, ...q } : x)))}
           onSelectProgram={program => update(withProgramSelected(participants, i, program, programs))}
+          onSetGroup={group => patch({ participants: withGroup(participants, i, group) })}
           onMove={delta => { const next = withMoved(participants, i, delta); if (next) update(next); }}
           onRemove={() => update(participants.filter((_, j) => j !== i))}
         />

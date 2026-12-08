@@ -1,4 +1,4 @@
-import type { TournamentFormat, TournamentSummary } from '@u15/ws-types';
+import { hasQualifying, type TournamentFormat, type TournamentSummary } from '@u15/ws-types';
 import { Button, Dialog, Hint, TEXT_MUTED } from '../../../ui';
 
 // 大会の結果の書き出し (記録・表彰用の CSV / JSON)。読み込み直すものではない
@@ -23,8 +23,8 @@ export function ResultExportButtons({ httpBase, tournamentId, format }: {
   return (
     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
       <Button size="sm" onClick={() => download('matches.csv')}>試合CSV</Button>
-      {/* 順位表があるのはリーグだけ */}
-      {format === 'league' && (
+      {/* 順位表があるのはリーグと予選のある形式だけ */}
+      {(format === 'league' || hasQualifying(format)) && (
         <Button size="sm" onClick={() => download('standings.csv')}>順位CSV</Button>
       )}
       <Button size="sm" onClick={() => download('json')}>JSON</Button>

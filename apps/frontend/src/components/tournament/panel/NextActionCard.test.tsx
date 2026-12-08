@@ -51,7 +51,7 @@ function state(over: Partial<TournamentStatePayload> = {}): TournamentStatePaylo
 
 const commands = {
   arm: vi.fn(), cancelArm: vi.fn(),
-  assignProgram: vi.fn(), playOpening: vi.fn(),
+  confirmQualifiers: vi.fn(), assignProgram: vi.fn(), playOpening: vi.fn(),
 };
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
@@ -120,6 +120,18 @@ describe('NextActionCard', () => {
     fireEvent.change(screen.getByLabelText('P1 のプログラム'), { target: { value: 'lib-1' } });
     expect(commands.assignProgram).toHaveBeenCalledWith('p1', 'lib-1');
   });
+
+  it('予選が終わったら決勝進出者の確定を促す', () => {
+    const groupMatch = match({ id: 'G1', group: 0, status: 'done' });
+    show(state({
+      stage:   stageRulesFor('group-then-bracket'),
+      matches: [groupMatch, match({ id: 'FINAL', stage: 1, status: 'pending' })],
+    }));
+    expect(screen.getByText('決勝進出者を確定する')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('この決勝進出者で確定 ▶'));
+    expect(commands.confirmQualifiers).toHaveBeenCalledWith(true);
+  });
+
 });
 
 describe('NextActionCard — 開始の段 (運営パネルだけで進める)', () => {

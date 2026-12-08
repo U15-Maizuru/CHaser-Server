@@ -1,5 +1,7 @@
-import type { ResolvedParticipant, TournamentMatch } from '@u15/ws-types';
-import { boardLabelOf } from '@u15/ws-types';
+import type {
+  MatchSlotRef, ResolvedParticipant, TournamentMatch,
+} from '@u15/ws-types';
+import { boardLabelOf, slotPlaceholder } from '@u15/ws-types';
 import {
   BG_CARD, BG_ROOT, BORDER_COLOR, COOL_COLOR, COOL_PALE, FONT_NUM, FONT_UI,
   GOLD_BASE, GOLD_LIGHT, HOT_COLOR, HOT_LIGHT, HOT_PALE, RADIUS_SM, SHADOW_SM,
@@ -61,16 +63,19 @@ export function PlayerCard({
 }: PlayerCardProps) {
   const resolvedId = side === 0 ? match.resolvedA : match.resolvedB;
   const isBye      = side === 0 ? match.byeA : match.byeB;
+  const slotRef: MatchSlotRef = side === 0 ? match.slotA : match.slotB;
 
+  // まだ相手が決まっていない枠でも、決まり方が分かるなら書く (「Aリーグ 1位」)。
+  // 予選の結果待ちの準決勝が「—」だけだと、観客にも運営にも何を待っているのか伝わらない
   const nameOf = (): string => {
     if (isBye) return '不戦';
-    if (!resolvedId) return '—';
+    if (!resolvedId) return slotPlaceholder(slotRef) ?? '—';
     const p = participants.find(x => x.id === resolvedId);
     if (!p) return resolvedId;
     return boardLabelOf(p).name;
   };
 
-  // 所属は確定した参加者にだけ付く (「—」「不戦」には所属が無い)
+  // 所属は確定した参加者にだけ付く (「Aリーグ 1位」「不戦」には所属が無い)
   const affiliation = isBye ? null : affiliationOf(participants, resolvedId);
 
   const winner  = match.result?.winnerSide ?? null;

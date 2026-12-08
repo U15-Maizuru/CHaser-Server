@@ -81,7 +81,7 @@ const s: Record<string, React.CSSProperties> = {
   count: { fontSize: 12 },
   num:   { fontFamily: FONT_NUM, fontSize: 15 },
   tags:  { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 },
-  // 参加者が数十人いて多くがまだのときでも、広げた一覧で下の試合の一覧を押し出しすぎないように (5行ほどで内側をスクロール。
+  // 予選で数十人がまだのときでも、広げた一覧で下の試合の一覧を押し出しすぎないように (5行ほどで内側をスクロール。
   // 6行目の頭が覗く高さにして、続きがあることを見せる)
   tagsOpen: { maxHeight: 142, overflowY: 'auto' },
   tagsLabel: { fontSize: 11, fontWeight: 700, marginRight: 4 },

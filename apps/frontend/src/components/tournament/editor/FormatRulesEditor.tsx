@@ -1,11 +1,14 @@
 import type { MapCatalogEntry, ParticipantConnection } from '@u15/ws-types';
-import { PARTICIPANT_CONNECTIONS, PARTICIPANT_CONNECTION_LABELS } from '@u15/ws-types';
+import {
+  PARTICIPANT_CONNECTIONS, PARTICIPANT_CONNECTION_LABELS, hasQualifying,
+} from '@u15/ws-types';
 import {
   Button, Checkbox, ChipRow, Field, Hint, NumberInput, Section,
 } from '../../../ui';
 import { type TournamentDraft } from './draft';
 import { formStyles as s } from './formStyles';
 import { MapFields } from './MapFields';
+import { GroupStageFields } from './QualifyingFields';
 
 // 対戦のルール。**形式によって意味を持つ項目が違う**ので、出す欄も形式で分ける
 // (StageRules の判別共用体と1対1に対応する)。
@@ -49,14 +52,40 @@ export function FormatRulesEditor({ draft, maps, patch }: FormatRulesEditorProps
         {' 参加者ごとに変えることもできます (参加者の欄)。'}
       </Hint>
 
-      <label style={s.check}>
-        <Checkbox
-          checked={draft.doubleMode}
-          onChange={e => patch({ doubleMode: e.target.checked })}
-        />
-        <span>2ゲーム制（先攻・後攻を入れ替えて2ゲームで1試合）</span>
-      </label>
-      <Hint>公式ルールの試合形式です。外すと1ゲームで決着します。</Hint>
+      {hasQualifying(format) ? (
+        <>
+          <label style={s.check}>
+            <Checkbox
+              checked={draft.qualifyingDoubleMode}
+              onChange={e => patch({ qualifyingDoubleMode: e.target.checked })}
+            />
+            <span>予選を2ゲーム制にする（先攻・後攻を入れ替えて2ゲームで1試合）</span>
+          </label>
+
+          <label style={s.check}>
+            <Checkbox
+              checked={draft.doubleMode}
+              onChange={e => patch({ doubleMode: e.target.checked })}
+            />
+            <span>決勝トーナメントを2ゲーム制にする</span>
+          </label>
+          <Hint>
+            公式ルールの試合形式です。外すと1ゲームで決着します。
+            予選と決勝トーナメントで別々に選べます。
+          </Hint>
+        </>
+      ) : (
+        <>
+          <label style={s.check}>
+            <Checkbox
+              checked={draft.doubleMode}
+              onChange={e => patch({ doubleMode: e.target.checked })}
+            />
+            <span>2ゲーム制（先攻・後攻を入れ替えて2ゲームで1試合）</span>
+          </label>
+          <Hint>公式ルールの試合形式です。外すと1ゲームで決着します。</Hint>
+        </>
+      )}
 
       {format !== 'league' && (
         <label style={s.check}>
@@ -68,7 +97,9 @@ export function FormatRulesEditor({ draft, maps, patch }: FormatRulesEditorProps
         </label>
       )}
 
-      {format === 'league' && (
+      {format === 'group-then-bracket' && <GroupStageFields draft={draft} patch={patch} />}
+
+      {(format === 'league' || format === 'group-then-bracket') && (
         <>
           <label style={s.check}>
             <Checkbox

@@ -3,7 +3,7 @@ import type {
   CatalogEntry, ClientState, ServerStatusPayload, TournamentMatch, TournamentStatePayload,
 } from '@u15/ws-types';
 import {
-  connectsByApp, connectsByTcp, connectsFromOwnPc, nextOperatorAction,
+  connectsByApp, connectsByTcp, connectsFromOwnPc, doubleModeFor, nextOperatorAction,
   type OperatorAction,
 } from '@u15/ws-types';
 import type { TournamentCommands } from '../../../hooks/useGameState';
@@ -95,15 +95,15 @@ export function NextActionCard({ state, commands, programs, room, httpBase }: Ne
  */
 
 /** 1ゲーム制の試合だけ先攻・後攻を入れ替えられる (2ゲーム制は第2ゲームで自動的に入れ替わる) */
-function swappableOf(state: TournamentStatePayload): boolean {
-  return !state.match.doubleMode;
+function swappableOf(state: TournamentStatePayload, match: TournamentMatch): boolean {
+  return !doubleModeFor(state, match);
 }
 
 /** 見出しの右に置く、控えめな操作 (無ければ null)。上の「離して置く」を参照 */
 function sideActionOf(
   state: TournamentStatePayload, action: OperatorAction, commands: TournamentCommands, room?: RoomControl,
 ): ReactNode {
-  if (action.kind === 'arm' && swappableOf(state)) {
+  if (action.kind === 'arm' && swappableOf(state, action.match)) {
     return (
       <Button
         size="sm" variant="ghost"
@@ -163,7 +163,7 @@ function headingOf(state: TournamentStatePayload, action: OperatorAction, room?:
   if (action.kind !== 'start' || !room) return HEADING[action.kind];
   const { phase, roundResults } = room.status;
   if (phase === 'playing') return '対戦中';
-  if (phase === 'finished' && state.match.doubleMode && roundResults.length === 1) return '第2ゲームへ進む';
+  if (phase === 'finished' && doubleModeFor(state, action.match) && roundResults.length === 1) return '第2ゲームへ進む';
   return HEADING.start;
 }
 
@@ -212,7 +212,7 @@ function Body({ state, action, commands, programs, room, httpBase }: {
             {card(action.match)}
             {/* 第1ゲームの後は第2ゲームの割り当て (currentRound が 1 に進む) — つなぎ直す先 */}
             {fromOwnPc && <OwnPcSeats state={state} match={action.match} room={room} round={room.status.currentRound} live />}
-            <StartControl room={room} doubleMode={state.match.doubleMode} />
+            <StartControl room={room} doubleMode={doubleModeFor(state, action.match)} />
           </>
         );
       }
@@ -222,6 +222,19 @@ function Body({ state, action, commands, programs, room, httpBase }: {
             両者の割り当てが済みました。コントロール画面の「ゲームスタート」で開始します。
           </p>
           {card(action.match)}
+        </>
+      );
+
+    case 'confirm-qualifiers':
+      return (
+        <>
+          <p style={s.note}>
+            予選が終わりました。下の「決勝進出者」を確認し、確定すると決勝トーナメントへ進みます。
+            確定するまで観戦画面には予選の最終結果が出続けます。
+          </p>
+          <Button variant="primary" onClick={() => commands.confirmQualifiers(true)}>
+            この決勝進出者で確定 ▶
+          </Button>
         </>
       );
 

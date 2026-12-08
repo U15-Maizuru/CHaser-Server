@@ -1,4 +1,5 @@
 import type { MapCatalogEntry, TournamentMapGuide, TournamentStatePayload } from '@u15/ws-types';
+import { isListDisplayView } from '@u15/ws-types';
 import { TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, Badge, Button, Hint, Section } from '../../../ui';
 
 // 観戦画面へ映すマップ (運営パネル「表示」タブの1節)。
@@ -31,8 +32,8 @@ export function MapSection({ state, mapPreview, announcementVisible }: {
   const nameOf = (id: string): string | null => mapPreview.maps.find(m => m.id === id)?.displayName ?? null;
   const showing = mapPreview.id;
 
-  // 映していても、運営アナウンスと参加者一覧のほうが優先される (表示の優先順は観戦画面側で決まる)
-  const outranked = showing !== null && (announcementVisible || state.displayView === 'participants');
+  // 映していても、運営アナウンスと名簿のほうが優先される (表示の優先順は観戦画面側で決まる)
+  const outranked = showing !== null && (announcementVisible || isListDisplayView(state.displayView));
 
   /** 1枚を映す / 外す。映している行をもう一度押すと外れる */
   const toggle = (id: string) => mapPreview.set(showing === id ? null : id);

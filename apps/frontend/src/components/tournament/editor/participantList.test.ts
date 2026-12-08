@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CatalogEntry } from '@u15/ws-types';
 import { newParticipant } from './draft';
-import { withBulkAdded, withMoved, withProgramSelected } from './participantList';
+import { withBulkAdded, withGroup, withMoved, withProgramSelected, withoutGroups } from './participantList';
 
 const one = (name: string) => newParticipant(new Set(), name);
 
@@ -30,5 +30,11 @@ describe('participantList', () => {
     expect(filled[0]!.name).toBe('エックス');
     expect(withProgramSelected(filled, 0, 'lib:y', programs)[0]!.name).toBe('');
     expect(withProgramSelected([one('手書き')], 0, 'lib:x', programs)[0]!.name).toBe('手書き');
+  });
+
+  it('予選リーグの指定を付け外しできる', () => {
+    const grouped = withGroup([one('a'), one('b')], 1, 2);
+    expect(grouped.map(p => p.group)).toEqual([undefined, 2]);
+    expect(withoutGroups(grouped).every(p => !('group' in p))).toBe(true);
   });
 });

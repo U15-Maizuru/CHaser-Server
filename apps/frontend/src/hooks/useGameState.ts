@@ -18,6 +18,7 @@ import type {
   AutoPlayTieBreak,
   TournamentBracketView,
   TournamentDisplayView,
+  TournamentGroupView,
   TournamentStatePayload,
   TurnStartPayload,
   WsMessage,
@@ -41,11 +42,18 @@ export interface TournamentCommands {
   setMatchMap: (matchId: string, mapCatalogId: string | null) => void;
   /** 先攻・後攻の入れ替え。ready の試合だけに効く (armMatch を押す前まで) */
   swapSides: (matchId: string) => void;
+  /** 決勝進出者の手動差し替え。participantId: null は「自動判定に戻す」 */
+  setQualifier: (
+    group: number, rank: number, participantId: string | null, cascade?: boolean,
+  ) => void;
+  /** 決勝進出者の確定 / 確定の取り消し。確定するまで観戦画面は予選の結果を出し続ける */
+  confirmQualifiers: (confirmed: boolean) => void;
   /** 観戦画面に出すものの切り替え (運営席の表示とは連動しない) */
   setDisplayView: (view: TournamentDisplayView) => void;
   /** オープニングの静止画から演出を流す (流したあとなら頭から流し直す) */
   playOpening: () => void;
   setBracketView: (view: TournamentBracketView) => void;
+  setGroupView: (view: TournamentGroupView) => void;
   /**
    * 自動進行の切り替え。`loop` / `announce` を省略するとサーバー側の今の設定を保つ
    * (「自動で進める」「繰り返す」「アナウンスを挟む」を別々のボタンにしても互いを巻き戻さない)
@@ -257,11 +265,17 @@ export function useGameState(wsUrl: string, roomId: string): GameStateHook {
       setMatchMap: (matchId, mapCatalogId) =>
         send({ type: 'tournament_set_match_map', payload: { matchId, mapCatalogId } }),
       swapSides: (matchId) => send({ type: 'tournament_swap_sides', payload: { matchId } }),
+      setQualifier: (group, rank, participantId, cascade) =>
+        send({ type: 'tournament_set_qualifier', payload: { group, rank, participantId, cascade } }),
+      confirmQualifiers: (confirmed) =>
+        send({ type: 'tournament_confirm_qualifiers', payload: { confirmed } }),
       setDisplayView: (view) =>
         send({ type: 'tournament_set_display_view', payload: { view } }),
       playOpening: () => send({ type: 'tournament_play_opening' }),
       setBracketView: (view) =>
         send({ type: 'tournament_set_bracket_view', payload: { view } }),
+      setGroupView: (view) =>
+        send({ type: 'tournament_set_group_view', payload: { view } }),
       setAutoPlay: (enabled, loop, announce, tieBreak) =>
         send({ type: 'tournament_set_auto_play', payload: { enabled, loop, announce, tieBreak } }),
       cancelArm:  (matchId)           => send({ type: 'tournament_cancel_arm', payload: matchId ? { matchId } : {} }),

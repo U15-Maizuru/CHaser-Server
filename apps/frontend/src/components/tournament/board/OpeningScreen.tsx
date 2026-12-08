@@ -141,8 +141,11 @@ export function OpeningScreen({ state, displayTitle }: OpeningScreenProps) {
   const playing = step === 'title';
 
   if (step === 'entry') {
-    // 参加者全員を1枚のカードに並べる
-    const maxRows = entrants.length;
+    // 1枚のカードに並ぶ人数の最大 (リーグ分けがあればリーグごと、無ければ全員で1枚)
+    const groups  = state.groups ?? [];
+    const maxRows = groups.length > 0
+      ? Math.max(...groups.map(g => g.participantIds.length))
+      : entrants.length;
     const stepMs  = rowStepMs(maxRows);
     const vars = {
       '--op-step':  `${stepMs}ms`,

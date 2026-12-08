@@ -158,7 +158,7 @@ function tournamentState(matches: TournamentMatch[], armedMatchId: string | null
 describe('baseDisplayScene — 確定待ちの試合の場面選択', () => {
   it('両ゲーム終了・確定待ち (awaiting_confirm) でも、運営が確定するまでは盤面の結果画面のまま', () => {
     const state = tournamentState([match('SF1', { status: 'awaiting_confirm' })], 'SF1');
-    expect(baseDisplayScene('finished', state)).toBe('result');
+    expect(baseDisplayScene('finished', state, 'bracket')).toBe('result');
   });
 
   it('確定して armedMatchId が外れれば、トーナメント表 (standby) へ切り替わる', () => {
@@ -166,11 +166,11 @@ describe('baseDisplayScene — 確定待ちの試合の場面選択', () => {
     const state = tournamentState(
       [match('SF1', { status: 'done' }), match('SF2', { status: 'ready' })], null,
     );
-    expect(baseDisplayScene('finished', state)).toBe('standby');
+    expect(baseDisplayScene('finished', state, 'bracket')).toBe('standby');
   });
 
   it('大会に紐付いていなければ (tournament が無ければ)、これまでどおり盤面の結果画面のまま', () => {
-    expect(baseDisplayScene('finished', null)).toBe('result');
+    expect(baseDisplayScene('finished', null, 'bracket')).toBe('result');
   });
 
   // 同点は confirmResult できない (再試合か審判裁定が要る) ので、armedMatchId は
@@ -184,7 +184,7 @@ describe('baseDisplayScene — 確定待ちの試合の場面選択', () => {
       ],
       'SF1',
     );
-    expect(baseDisplayScene('finished', state)).toBe('standby');
+    expect(baseDisplayScene('finished', state, 'bracket')).toBe('standby');
   });
 
   it('同点でもまだ認めていなければ (tieAcknowledged が無ければ)、盤面の結果画面のまま', () => {
@@ -195,38 +195,43 @@ describe('baseDisplayScene — 確定待ちの試合の場面選択', () => {
       ],
       'SF1',
     );
-    expect(baseDisplayScene('finished', state)).toBe('result');
+    expect(baseDisplayScene('finished', state, 'bracket')).toBe('result');
   });
 });
 
 // 参加者一覧は運営が選んだときだけ、試合の合間 (待機・準備画面) に出る。
 // 対戦中・結果表示・表彰には割り込まない
 describe('displayScene — 参加者一覧', () => {
-  const view = (matches: TournamentMatch[], armed: string | null, displayView: 'auto' | 'participants') =>
+  const view = (matches: TournamentMatch[], armed: string | null, displayView: 'auto' | 'participants' | 'qualifiers') =>
     ({ ...tournamentState(matches, armed), displayView });
   const none = NO_ANNOUNCEMENT;
 
   it('大会の流れでは出ない (進行に合わせるままなら待機画面)', () => {
-    expect(displayScene('setup', view([match('SF1')], null, 'auto'), null, none))
+    expect(displayScene('setup', view([match('SF1')], null, 'auto'), 'bracket', null, none))
       .toBe('standby');
   });
 
   it('選ぶと、試合の合間 (待機・準備画面) を置き換える', () => {
-    expect(displayScene('setup', view([match('SF1')], null, 'participants'), null, none))
+    expect(displayScene('setup', view([match('SF1')], null, 'participants'), 'bracket', null, none))
       .toBe('list');
-    expect(displayScene('setup', view([match('SF1', { status: 'armed' })], 'SF1', 'participants'), null, none))
+    expect(displayScene('setup', view([match('SF1', { status: 'armed' })], 'SF1', 'participants'), 'bracket', null, none))
+      .toBe('list');
+  });
+
+  it('決勝進出者の一覧も同じ場面として出る', () => {
+    expect(displayScene('setup', view([match('SF1')], null, 'qualifiers'), 'bracket', null, none))
       .toBe('list');
   });
 
   it('対戦中・結果表示には割り込まない', () => {
     const t = view([match('SF1', { status: 'armed' })], 'SF1', 'participants');
-    expect(displayScene('playing', t, null, none)).toBe('playing');
-    expect(displayScene('finished', t, null, none)).toBe('result');
+    expect(displayScene('playing', t, 'bracket', null, none)).toBe('playing');
+    expect(displayScene('finished', t, 'bracket', null, none)).toBe('result');
   });
 
   it('アナウンスのほうが強い', () => {
     const announcement = { ...NO_ANNOUNCEMENT, visible: true, title: '休憩' };
-    expect(displayScene('setup', view([match('SF1')], null, 'participants'), null, announcement))
+    expect(displayScene('setup', view([match('SF1')], null, 'participants'), 'bracket', null, announcement))
       .toBe('announce');
   });
 });
@@ -239,12 +244,12 @@ describe('displayScene — オープニング', () => {
   const none = NO_ANNOUNCEMENT;
 
   it('待機画面を置き換え、オープニングの BGM を鳴らす', () => {
-    expect(displayScene('setup', opening([match('SF1')], null), null, none)).toBe('opening');
+    expect(displayScene('setup', opening([match('SF1')], null), 'bracket', null, none)).toBe('opening');
     expect(bgmOf({ ...DEFAULT_DISPLAY_PREFS, bgmTrackOpening: 'op.mp3' }, 'opening', 0).track).toBe('op.mp3');
   });
 
   it('流すまでは静止画で、曲は既定では鳴らさない。設定すれば鳴らせる', () => {
-    expect(displayScene('setup', opening([match('SF1')], null, null), null, none)).toBe('opening-still');
+    expect(displayScene('setup', opening([match('SF1')], null, null), 'bracket', null, none)).toBe('opening-still');
     expect(bgmOf(DEFAULT_DISPLAY_PREFS, 'opening-still', 0).track).toBe('none');
     expect(bgmOf({ ...DEFAULT_DISPLAY_PREFS, bgmTrackOpeningStill: 'still.mp3' }, 'opening-still', 0).track)
       .toBe('still.mp3');
@@ -252,7 +257,7 @@ describe('displayScene — オープニング', () => {
 
   it('アナウンスのほうが強い', () => {
     const announcement = { ...NO_ANNOUNCEMENT, visible: true, title: '開会式' };
-    expect(displayScene('setup', opening([match('SF1')], null), null, announcement))
+    expect(displayScene('setup', opening([match('SF1')], null), 'bracket', null, announcement))
       .toBe('announce');
   });
 });

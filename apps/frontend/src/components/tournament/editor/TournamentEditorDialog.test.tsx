@@ -452,6 +452,106 @@ describe('TournamentEditorDialog — 新規作成', () => {
     });
   });
 
+  it('予選リーグ + 決勝トーナメントを作れる', async () => {
+    renderNew();
+    fireEvent.change(screen.getByLabelText('大会名'), { target: { value: '予選あり杯' } });
+    addParticipants(['A', 'B', 'C', 'D', 'E', 'F']);
+    fireEvent.click(screen.getByText('予選リーグ + 決勝トーナメント'));
+
+    // 予選 (3人リーグ×2 = 6試合) + 決勝T (4人 = 3試合)
+    expect(screen.getByTestId('editor-preview')).toHaveTextContent('全 9 試合');
+
+    fireEvent.click(screen.getByText('この内容で作成'));
+    await waitFor(() => expect(calls.some(c => c.url.includes('/import'))).toBe(true));
+
+    const def = sentDefinition();
+    expect(def.stage).toMatchObject({
+      format: 'group-then-bracket', groupCount: 2, advancePerGroup: 2,
+    });
+    // 選手番号順に蛇行 (A,B,B,A,A,B)
+    expect(def.participants.map(p => p.group)).toEqual([0, 1, 1, 0, 0, 1]);
+  });
+
+  it('予選と決勝トーナメントの2ゲーム制は別々に設定できる (qualifyingDoubleMode)', async () => {
+    renderNew();
+    fireEvent.change(screen.getByLabelText('大会名'), { target: { value: '予選あり杯' } });
+    addParticipants(['A', 'B', 'C', 'D', 'E', 'F']);
+    fireEvent.click(screen.getByText('予選リーグ + 決勝トーナメント'));
+
+    // 既定は両方2ゲーム制。決勝側だけ外し、予選側はそのままにする
+    fireEvent.click(screen.getByText('決勝トーナメントを2ゲーム制にする'));
+    fireEvent.click(screen.getByText('この内容で作成'));
+    await waitFor(() => expect(calls.some(c => c.url.includes('/import'))).toBe(true));
+
+    // doubleMode (決勝トーナメント側) は stage ではなく match に乗る (SKILL.md 参照)
+    const def = sentDefinition();
+    expect(def.stage).toMatchObject({ qualifyingDoubleMode: true });
+    expect(def.match.doubleMode).toBe(false);
+  });
+
+  it('形式チップ切替: 予選ゲーム数を手動で変えていたら、形式を切り替えても上書きされない', async () => {
+    renderNew();
+    fireEvent.change(screen.getByLabelText('大会名'), { target: { value: '予選あり杯' } });
+    addParticipants(['A', 'B', 'C', 'D']);
+    fireEvent.click(screen.getByText('予選リーグ + 決勝トーナメント'));
+
+    // 標準 (2ゲーム制) から手動で1ゲーム制へ変える
+    fireEvent.click(screen.getByText(/予選を2ゲーム制にする/));
+
+    // 他の形式を経由して戻ってきても、手動で決めた値のままであるべき
+    fireEvent.click(screen.getByText('トーナメント (勝ち上がり)'));
+    fireEvent.click(screen.getByText('予選リーグ + 決勝トーナメント'));
+
+    fireEvent.click(screen.getByText('この内容で作成'));
+    await waitFor(() => expect(calls.some(c => c.url.includes('/import'))).toBe(true));
+    expect(sentDefinition().stage).toMatchObject({ qualifyingDoubleMode: false });
+  });
+
+  it('複数リーグの進行順序を「順次進行」にすると groupScheduleMode が sequential になる', async () => {
+    renderNew();
+    fireEvent.change(screen.getByLabelText('大会名'), { target: { value: '予選あり杯' } });
+    addParticipants(['A', 'B', 'C', 'D', 'E', 'F']);
+    fireEvent.click(screen.getByText('予選リーグ + 決勝トーナメント'));
+
+    // 既定は並行進行
+    expect(screen.getByLabelText('複数リーグの進行順序')).toHaveValue('parallel');
+
+    fireEvent.change(screen.getByLabelText('複数リーグの進行順序'), {
+      target: { value: 'sequential' },
+    });
+    fireEvent.click(screen.getByText('この内容で作成'));
+    await waitFor(() => expect(calls.some(c => c.url.includes('/import'))).toBe(true));
+
+    expect(sentDefinition().stage).toMatchObject({ groupScheduleMode: 'sequential' });
+  });
+
+  it('参加者のリーグを個別に変えられる', async () => {
+    renderNew();
+    fireEvent.change(screen.getByLabelText('大会名'), { target: { value: '予選あり杯' } });
+    addParticipants(['A', 'B', 'C', 'D']);
+    fireEvent.click(screen.getByText('予選リーグ + 決勝トーナメント'));
+
+    // 2人目 (既定は B リーグ) を A リーグへ移すと、B リーグが1人になって弾かれる
+    fireEvent.change(screen.getByLabelText('参加者2 の予選リーグ'), { target: { value: '0' } });
+    fireEvent.click(screen.getByText('この内容で作成'));
+    expect(screen.getByText(/Bリーグの参加者が2人未満です/)).toBeTruthy();
+
+    // 自動に戻せば保存できる
+    fireEvent.click(screen.getByText('自動で振り分け直す'));
+    fireEvent.click(screen.getByText('この内容で作成'));
+    await waitFor(() => expect(calls.some(c => c.url.includes('/import'))).toBe(true));
+    expect(sentDefinition().participants.map(p => p.group)).toEqual([0, 1, 1, 0]);
+  });
+
+  it('リーグ数が足りない人数では作成できない', () => {
+    renderNew();
+    fireEvent.change(screen.getByLabelText('大会名'), { target: { value: '予選あり杯' } });
+    addParticipants(['A', 'B', 'C']);
+    fireEvent.click(screen.getByText('予選リーグ + 決勝トーナメント'));
+    fireEvent.click(screen.getByText('この内容で作成'));
+    expect(screen.getByText(/最低4人の参加者が必要です/)).toBeTruthy();
+  });
+
   it('試合数のプレビューが3位決定戦を織り込む', () => {
     renderNew();
     addParticipants(['A', 'B', 'C', 'D']);

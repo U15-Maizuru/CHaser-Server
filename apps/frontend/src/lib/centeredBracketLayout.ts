@@ -248,7 +248,7 @@ function sideCenterY(p: PairPos, cardH: number, matchH: number, side: 0 | 1): nu
 
 /**
  * ref が winner-of/loser-of なら、参照先の試合と、その試合が (同様に) 参照する
- * 試合を再帰的にすべて集める。参照先が無くなる (participant/bye) か、
+ * 試合を再帰的にすべて集める。参照先が無くなる (participant/bye/group-rank) か、
  * 試合が見つからないところで止まる。
  */
 /**

@@ -3,7 +3,7 @@ import type {
   AnnouncementState, BgmTrackKey, DisplayPrefs, ServerPhase, TournamentStatePayload,
 } from '@u15/ws-types';
 import {
-  BGM_SAME_AS_WAIT, DEFAULT_DISPLAY_PREFS, loopsOf, NO_ANNOUNCEMENT, SCENE_FADE_MS, volumeOf,
+  BGM_SAME_AS_WAIT, DEFAULT_DISPLAY_PREFS, isListDisplayView, loopsOf, NO_ANNOUNCEMENT, SCENE_FADE_MS, volumeOf,
 } from '@u15/ws-types';
 import { useGameState } from '../hooks/useGameState';
 import { useMuteOverride } from '../hooks/useMuteOverride';
@@ -18,6 +18,8 @@ import { MainWindow } from './MainWindow';
 import { FitArea } from './FitArea';
 import { MapPreview } from './MapPreview';
 import { AnnouncementScreen } from './AnnouncementScreen';
+import { displayQualifyingPhase } from './tournament/board/QualifyingView';
+import type { QualifyingPhase } from './tournament/board/QualifyingView';
 import { TournamentFinale } from './tournament/board/TournamentFinale';
 import { TournamentStandby } from './tournament/board/TournamentStandby';
 import { ParticipantListScreen } from './tournament/board/ParticipantListScreen';
@@ -37,7 +39,8 @@ import { SetupWaiting } from './SetupWaiting';
 // 確定しても phase は 'finished' のまま (バックエンドはルームに触れない) なので、
 // armedMatchId を見ないと結果画面から抜けられない。最後の試合には次の arm も無い。
 //
-// 全試合が終われば表彰画面。
+// 予選ありの大会では「予選表 / 決勝表 のどちらを出すか」を運営パネルが決める
+// (運営席の表示とは連動しない)。全工程が終わったうえで決勝側を見ていれば表彰画面。
 
 type DisplayScene =
   'award' | 'standby' | 'waiting' | 'playing' | 'result' | 'preview' | 'announce' | 'list'
@@ -46,10 +49,11 @@ type DisplayScene =
 export function displayScene(
   phase:         ServerPhase,
   tournament:    TournamentStatePayload | null | undefined,
+  groupPhase:    QualifyingPhase,
   previewMapId:  string | null,
   announcement:  AnnouncementState,
 ): DisplayScene {
-  const base = baseDisplayScene(phase, tournament);
+  const base = baseDisplayScene(phase, tournament, groupPhase);
   // 運営が出している割り込み (アナウンス / 手動マッププレビュー) は、対戦の空き時間
   // (waiting/standby) だけを置き換える。対戦中・結果表示・表彰中は割り込まない
   if (base !== 'waiting' && base !== 'standby') return base;
@@ -59,10 +63,10 @@ export function displayScene(
   if (announcement.visible && (announcement.title !== '' || announcement.body !== '')) {
     return 'announce';
   }
-  // 運営が参加者一覧を選んでいる間。アナウンスの次に強く、
+  // 運営が名簿 (参加者一覧 / 決勝進出者) を選んでいる間。アナウンスの次に強く、
   // マッププレビューよりは強い (どちらも運営が明示して出すもの。
   // armMatch が 'auto' に戻すので次の試合には残らない)
-  if (tournament?.displayView === 'participants') return 'list';
+  if (tournament && isListDisplayView(tournament.displayView)) return 'list';
   // オープニング (運営開始直後に自動で出る / 運営が出し直す)。名簿と同じ枠で、
   // 同じ displayView の値なので名簿と同時には立たない。運営が「流す」を押すまでは静止画
   if (tournament?.displayView === 'opening') {
@@ -75,6 +79,7 @@ export function displayScene(
 export function baseDisplayScene(
   phase:      ServerPhase,
   tournament: TournamentStatePayload | null | undefined,
+  groupPhase: QualifyingPhase,
 ): Exclude<DisplayScene, 'preview'> {
   // 両ゲーム終了・確定待ち (awaiting_confirm) の間も armedMatchId は残ったままだが、
   // トーナメント表 (standby) へは進めない。運営が「この結果で確定」を押す前の状態を
@@ -87,8 +92,8 @@ export function baseDisplayScene(
   // このあと再試合/裁定のどちらを選ぶかを待つ間も、トーナメント表 (スコアと「引き分け」)
   // へ進めてよい — 盤面に留め置く理由はもう無い
   if (tournament && phase !== 'playing') {
-    if (isTournamentComplete(tournament)) return 'award';
-    if (!tournament.armedMatchId)         return 'standby';
+    if (groupPhase === 'bracket' && isTournamentComplete(tournament)) return 'award';
+    if (!tournament.armedMatchId)                                     return 'standby';
     const armed = tournament.matches.find(m => m.id === tournament.armedMatchId);
     if (armed?.status === 'awaiting_confirm' && armed.tieAcknowledged) return 'standby';
   }
@@ -172,6 +177,9 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
   const effectiveBgmMuted = isBrowserSpectator && muteOverride !== null ? muteOverride : prefs.bgmMuted;
 
   const phase = serverStatus?.phase ?? 'setup';
+  // 大会中でなければ結果は使われない
+  const groupView = displayQualifyingPhase(tournamentState);
+
   // 運営がマップ管理画面から手動プレビューを出しているか (ServerManager 側で対戦開始時に
   // 自動で null に戻る、永続化しない一時状態)
   const previewMapId = serverStatus?.previewMapId ?? null;
@@ -186,7 +194,7 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
   // リプレイ中は他のどの場面よりも優先して盤面を出す (開く側が対戦中でないことを確かめている)
   const scene = replay.active
     ? 'replay'
-    : displayScene(phase, tournamentState, previewMapId, announcement);
+    : displayScene(phase, tournamentState, groupView.phase, previewMapId, announcement);
 
   // リプレイ中は phase='setup' のままなので、盤面・効果音には「再生中 / 最後まで来た」を渡す
   const shownPhase: ServerPhase = replay.active ? (replay.index >= replay.last ? 'finished' : 'playing') : phase;
@@ -245,7 +253,14 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
   if (displayedGroup === 'award' && tournamentState) {
     content = <TournamentFinale state={tournamentState} displayTitle={prefs.displayTitle} />;
   } else if (displayedGroup === 'standby' && tournamentState) {
-    content = <TournamentStandby state={tournamentState} displayTitle={prefs.displayTitle} />;
+    content = (
+      <TournamentStandby
+        state={tournamentState}
+        displayTitle={prefs.displayTitle}
+        groupPhase={groupView.phase}
+        holdingGroupResult={groupView.holdingResult}
+      />
+    );
   } else if (displayedGroup === 'opening' && tournamentState) {
     content = <OpeningScreen state={tournamentState} displayTitle={prefs.displayTitle} />;
   } else if (displayedGroup === 'list' && tournamentState) {
@@ -266,6 +281,7 @@ export function DisplayMode({ wsUrl, roomId, httpBase }: { wsUrl: string; roomId
         serverStatus={serverStatus}
         displayTitle={prefs.displayTitle}
         tournament={tournamentState}
+        groupPhase={groupView.phase}
         currentMap={currentMap}
         theme={prefs.theme}
       />
