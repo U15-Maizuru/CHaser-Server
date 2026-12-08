@@ -82,9 +82,11 @@ export class AppConnection extends EventEmitter {
 export class ParticipantHub extends EventEmitter {
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: PARTICIPANT_MAX_MESSAGE_CHARS * 4 });
   private readonly connections = new Map<string, AppConnection>();
+  /** 保存してある大会の参加者のコード。大会データの中にあるので、大会運営から引かせてもらう */
+  private tournamentCodes: () => ParticipantCodeEntry[] = () => [];
 
   constructor(
-    /** 発行した参加コード */
+    /** 練習会のコード (名前で発行したもの) */
     readonly store: ParticipantCodeStore,
     private readonly opts: { helloTimeoutMs?: number } = {},
   ) {
@@ -93,14 +95,28 @@ export class ParticipantHub extends EventEmitter {
     this.wss.on('connection', (ws, req) => this.accept(ws, req));
   }
 
+  /** 大会の参加者のコードの引き先を配線する (index.ts) */
+  setTournamentCodes(source: () => ParticipantCodeEntry[]): void {
+    this.tournamentCodes = source;
+  }
+
+  /** 運営画面の一覧を配り直す (大会の運営を始めた・終えた) */
+  refresh(): void {
+    this.emit('change');
+  }
+
   /** http サーバーの upgrade から、参加アプリの入口宛てのものだけを渡してもらう */
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
     this.wss.handleUpgrade(req, socket, head, ws => this.wss.emit('connection', ws, req));
   }
 
-  /** 受け付けるコード全部 */
+  /**
+   * 受け付けるコード全部 (練習会のコード + 保存してある大会の参加者のコード)。
+   * 大会のぶんは運営を始める前でも受け付ける (受付で繋がるかを確かめられるように)。
+   * 繋がるだけで、試合で呼び出すのは運営中の大会のコードだけ
+   */
   entries(): ParticipantCodeEntry[] {
-    return this.store.list();
+    return [...this.store.list(), ...this.tournamentCodes()];
   }
 
   /** 入力された参加コードを探す (区切りや大文字小文字は問わない) */
