@@ -2,7 +2,7 @@ import type { GameEndPayload, GameStateSnapshot, MapObject, ScanInfo } from '@u1
 import type { GameResult } from './Game.js';
 import type { GameState } from './GameLogic.js';
 
-/** 観戦画面へ流す決着 (game_end) */
+/** 観戦画面へ流す決着 (game_end) とリプレイに残す結果は、どちらもこの形から作る */
 export function toGameEndPayload(result: GameResult, playerNames: [string, string]): GameEndPayload {
   return {
     winner:         result.status.winner,
@@ -13,7 +13,7 @@ export function toGameEndPayload(result: GameResult, playerNames: [string, strin
   };
 }
 
-/** 観戦画面へ流す盤面 (game_state) */
+/** 観戦画面へ流す盤面 (game_state) とリプレイの1コマは、どちらもこの形から作る */
 export function toSnapshot(
   state:       GameState,
   playerNames: [string, string],

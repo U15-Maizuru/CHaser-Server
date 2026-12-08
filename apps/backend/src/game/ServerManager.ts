@@ -3,6 +3,8 @@ import { EventEmitter } from 'node:events';
 import { GameSession } from './Game.js';
 import { getLocalIP } from '../network/localIp.js';
 import { DEFAULT_LOG_DIR, openGameLog } from '../log/StableLog.js';
+import { readReplayFile, recordReplay, REPLAY_FILE_PATTERN } from '../log/ReplayLog.js';
+import { ReplayPlayer } from '../replay/ReplayPlayer.js';
 import { buildRoundResult } from './roundResult.js';
 import { loadLocalSettings, saveLocalSettings } from './localSettingsStore.js';
 
@@ -50,6 +52,10 @@ export class ServerManager extends EventEmitter {
   private previewMapId: string | null = null;
   private demoTimer: ReturnType<typeof setTimeout> | null = null;
   private logDir = DEFAULT_LOG_DIR;
+  /** 観戦画面に盤面を出すリプレイの再生役。対戦が始まる・リセットされると閉じる */
+  readonly replay = new ReplayPlayer();
+  /** リプレイの保存先。通常は既定の場所 (replayDir())。テストが一時ディレクトリへ逃がすために差し替える */
+  private replaySaveDir: string | undefined;
   private roomId = 'local';
   private readonly localMode: boolean;
   private readonly persistSettings: boolean;
@@ -224,6 +230,11 @@ export class ServerManager extends EventEmitter {
     this.logDir = dir;
   }
 
+  /** WS からは呼べない (テスト用の差し込み口)。リプレイを読む側 (openReplay / HTTP) は常に既定の場所を見る */
+  setReplaySaveDir(dir: string): void {
+    this.replaySaveDir = dir;
+  }
+
   setPythonCommand(command: string): void {
     if (!this.isLocalMode()) return;
     this.slots.setPythonCommand(command || undefined);
@@ -270,6 +281,7 @@ export class ServerManager extends EventEmitter {
     if (!this.round.canStart()) return;
     if (!this.slots.allReady()) return;
 
+    this.replay.close();
     const token = ++this.gameToken;
 
     this.round.phase = 'playing';
@@ -284,6 +296,11 @@ export class ServerManager extends EventEmitter {
 
     this.emit('session_created', session, playerNames);
 
+    // 初期状態の stateUpdate は run() の先頭で出るので、run の前に聞き始める
+    const replay = recordReplay(session, {
+      roomId: this.roomId, round: this.round.currentRound,
+      mapName: this.mapManager.map.name, playerNames,
+    }, this.replaySaveDir);
     const log    = openGameLog(this.logDir, this.round.currentRound, this.roomId);
     const result = await session.run(clients, this.mapManager.map, log, this.round.turnDelayMs, this.startDelayMs);
     console.log('Game finished:', result.status);
@@ -302,6 +319,7 @@ export class ServerManager extends EventEmitter {
       result.state.turnCount,
       result.state.leaveItems,
       playerNames,
+      replay.file,
     );
     this.round.recordRoundResult(roundResult);
 
@@ -344,7 +362,21 @@ export class ServerManager extends EventEmitter {
     this.emitStatus();
   }
 
+  /**
+   * 保存されたゲームを観戦画面で再生できる状態にする。断った理由があれば返す (成功は null)。
+   * 対戦中は盤面を取り合うので断る。
+   */
+  openReplay(file: string): string | null {
+    if (this.round.phase === 'playing') return '対戦中はリプレイを開けません';
+    if (!REPLAY_FILE_PATTERN.test(file)) return '不正なファイル名です';
+    const record = readReplayFile(file);
+    if (!record) return 'リプレイを読み込めませんでした';
+    this.replay.load(record, file);
+    return null;
+  }
+
   async requestReset(): Promise<void> {
+    this.replay.close();
     this.clearDemoTimer();
     this.stopActiveGame();
     this.slots.resetAllToDefault();
@@ -356,6 +388,7 @@ export class ServerManager extends EventEmitter {
   }
 
   shutdown(): void {
+    this.replay.close();
     this.clearDemoTimer();
     this.stopActiveGame();
     this.slots.shutdown();

@@ -24,6 +24,7 @@ afterAll(() => fs.rmSync(TEST_LOG_DIR, { recursive: true, force: true }));
 function makeServerManager(...args: ConstructorParameters<typeof ServerManager>): ServerManager {
   const sm = new ServerManager(...args);
   sm.setLogDir(TEST_LOG_DIR);
+  sm.setReplaySaveDir(path.join(TEST_LOG_DIR, 'replays')); // リポジトリ内の server/replays を汚さない
   return sm;
 }
 
@@ -85,6 +86,19 @@ describe('ServerManager', () => {
     expect(status.phase).toBe('finished');
     expect(status.roundResults).toHaveLength(1);
     expect(status.roundResults[0].winner).toBeDefined();
+  });
+
+  it('終わったゲームの結果が、そのゲームのリプレイのファイル名を持つ', async () => {
+    sm = makeServerManager([39406, 39407], 0);
+    sm.setTurnDelay(0);
+    await sm.setClientType(0, 'cpu');
+    await sm.setClientType(1, 'cpu');
+
+    await sm.requestStart();
+
+    const file = sm.getStatus().roundResults[0]!.replayFile;
+    expect(file).toMatch(/^replay-.*-round0\.json$/);
+    expect(fs.existsSync(path.join(TEST_LOG_DIR, 'replays', file!))).toBe(true);
   });
 
   describe('スロット初期化ロジックの重複3経路 (Phase 2 分割時の回帰ベースライン)', () => {

@@ -3,7 +3,7 @@ import { PortPool } from './network/PortPool.js';
 import { ServerManager } from './game/ServerManager.js';
 import type { GameSession } from './game/Game.js';
 import type { ManualClient } from './clients/ManualClient.js';
-import type { RoomSummary, ServerPhase, ServerStatusPayload } from '@u15/ws-types';
+import type { RoomSummary, ServerPhase, ServerStatusPayload, WsMessage } from '@u15/ws-types';
 
 const ROOM_TTL_MS = 30 * 60 * 1000; // 30分
 const SWEEP_INTERVAL_MS = 5 * 60 * 1000; // 5分ごとにチェック
@@ -26,6 +26,8 @@ export class RoomManager {
   // WsServer が設定するコールバック
   onRoomStatus?:    (roomId: string, payload: ServerStatusPayload) => void;
   onRoomSession?:   (roomId: string, session: GameSession, names: [string, string]) => void;
+  /** リプレイの再生役が流したいメッセージ (順序のまま全画面へ) */
+  onRoomReplay?:    (roomId: string, msgs: WsMessage[]) => void;
   onManualClient?:  (roomId: string, mc: ManualClient) => void;
   onRoomDestroyed?: (roomId: string) => void;
 
@@ -76,6 +78,11 @@ export class RoomManager {
 
     manager.on('session_created', (session: GameSession, names: [string, string]) => {
       this.onRoomSession?.(roomId, session, names);
+    });
+
+    manager.replay.on('messages', (msgs: WsMessage[]) => {
+      room.lastActive = Date.now();
+      this.onRoomReplay?.(roomId, msgs);
     });
 
     manager.on('manual_client_created', (mc: ManualClient) => {
