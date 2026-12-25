@@ -12,6 +12,8 @@
  */
 
 import { _electron as electron } from 'playwright';
+// electron パッケージは実行ファイルのパスを返す。まだ無ければ、ここでダウンロードされる
+import ELECTRON_BIN              from 'electron';
 import path                      from 'node:path';
 import fs                        from 'node:fs';
 import { fileURLToPath }         from 'node:url';
@@ -21,9 +23,6 @@ import { VITE_PORT, isPortBusy, spawnVite, waitForPort } from './viteLauncher.cj
 const __dirname     = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT  = path.resolve(__dirname, '../..');
 const SHOT_DIR      = path.join(PROJECT_ROOT, 'test-screenshots');
-const ELECTRON_BIN  = process.platform === 'win32'
-  ? path.join(__dirname, 'node_modules/electron/dist/electron.exe')
-  : path.join(__dirname, 'node_modules/electron/dist/electron');
 
 fs.mkdirSync(SHOT_DIR, { recursive: true });
 

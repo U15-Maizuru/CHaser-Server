@@ -101,8 +101,8 @@ Electron アプリとして1台のPCで動かす**ローカルモード**に加�
 
 | 項目 | 要件 |
 |---|---|
-| OS | Windows 10/11、または macOS (Apple Silicon) |
-| Node.js | v20 以上（開発時） |
+| OS | Windows 10/11、または macOS 13 以降 (Apple Silicon) |
+| Node.js | v22.12 以上（開発時） |
 | pnpm | v8 以上（開発時） |
 | Python | 3.8 以上（開発環境で対戦プログラムを実行する場合。配布インストーラー版は Python を同梱するため不要） |
 
@@ -115,7 +115,7 @@ Electron アプリとして1台のPCで動かす**ローカルモード**に加�
 | OS | ファイル |
 |---|---|
 | Windows 10/11 | `CHaser Server Setup <version>.exe` |
-| macOS (Apple Silicon) | `CHaser Server-<version>-arm64.dmg` |
+| macOS 13 以降 (Apple Silicon) | `CHaser Server-<version>-arm64.dmg` |
 
 **Windows**: ダウンロードした `.exe` を実行し、ウィザードの指示に従ってください。
 
