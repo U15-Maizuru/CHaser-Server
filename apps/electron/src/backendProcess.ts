@@ -1,13 +1,17 @@
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { app } from 'electron';
+import { app, dialog, type BrowserWindow } from 'electron';
+import { decideOnBackendExit } from './backendExit';
 import { killTree } from './killTree';
 
-// バックエンド (Node のサーバー) の起動と終了。窓のことは main.ts が持つ。
+// バックエンド (Node のサーバー) の起動・見張り・終了。窓のことは main.ts が持つ。
 
 const isDev = process.env['NODE_ENV'] === 'development';
 
 let backendProcess: ChildProcess | null = null;
+/** 予期しない終了のあと、バックエンドを起動し直した時刻 */
+const backendRestarts: number[] = [];
+let restartNoticeOpen = false;
 
 /** dev/パッケージ版それぞれのバックエンド起動設定 (実行ファイル・引数・環境変数・作業ディレクトリ) */
 function getBackendLaunchConfig(appPath: string): {
@@ -50,11 +54,15 @@ function getBackendLaunchConfig(appPath: string): {
   };
 }
 
-export function startBackend(appPath: string): void {
+/**
+ * バックエンドを起動する。予期せず落ちたら起動し直す。
+ * noticeParent は、起動し直したことを知らせる案内を付ける窓 (無ければ単独で出す)。
+ */
+export function startBackend(appPath: string, noticeParent: () => BrowserWindow | null): void {
   const { exe, args, env, cwd } = getBackendLaunchConfig(appPath);
   console.log('[main] backend entry:', args[args.length - 1]);
 
-  backendProcess = spawn(exe, args, {
+  const proc = spawn(exe, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
     env,
     cwd,
@@ -63,13 +71,53 @@ export function startBackend(appPath: string): void {
     // プロセスグループごと落とす前提のため、ここでグループ長にしておく必要がある
     detached: process.platform !== 'win32',
   });
-  backendProcess.stdout?.on('data', (d: Buffer) =>
+  backendProcess = proc;
+  proc.stdout?.on('data', (d: Buffer) =>
     console.log('[backend]', d.toString().trimEnd()),
   );
-  backendProcess.stderr?.on('data', (d: Buffer) =>
+  proc.stderr?.on('data', (d: Buffer) =>
     console.error('[backend]', d.toString().trimEnd()),
   );
-  backendProcess.on('exit', (code) => console.log('[backend] exit:', code));
+  proc.on('error', (e) => console.error('[backend] 起動に失敗:', e));
+  proc.on('exit', (code) => {
+    console.log('[backend] exit:', code);
+    // stopBackend() で止めたときは、先に backendProcess が null になっている
+    if (backendProcess !== proc) return;
+    backendProcess = null;
+    handleBackendExit(appPath, noticeParent, code);
+  });
+}
+
+/** バックエンドが勝手に落ちた。起動し直して運営に知らせるか、無理なら理由を出して終了する */
+function handleBackendExit(
+  appPath: string, noticeParent: () => BrowserWindow | null, code: number | null,
+): void {
+  const action = decideOnBackendExit(code, backendRestarts, Date.now());
+  if (action !== 'restart') {
+    dialog.showErrorBox('サーバーを起動できません', action === 'port-in-use'
+      ? 'ポート 8765 がほかのプログラムに使われています。\n'
+        + 'ほかの CHaser Server を終了してから、もう一度起動してください。'
+      : 'サーバーが繰り返し停止したため、アプリを終了します。\n'
+        + '確定した試合の結果は保存されています。');
+    app.exit(1);
+    return;
+  }
+
+  backendRestarts.push(Date.now());
+  startBackend(appPath, noticeParent);
+
+  const options = {
+    type: 'warning' as const,
+    message: 'サーバーが停止したため、起動し直しました。',
+    detail: '対戦中だった試合は最初からやり直しになります。\n'
+      + '大会を運営していた場合は「大会運営」を開き、大会を選んで「運営開始」を押すと続きから進められます。',
+  };
+  // 1回目の案内が開いている間に続けて落ちても、案内を重ねない
+  if (restartNoticeOpen) return;
+  restartNoticeOpen = true;
+  const parent = noticeParent();
+  void (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options))
+    .finally(() => { restartNoticeOpen = false; });
 }
 
 /**

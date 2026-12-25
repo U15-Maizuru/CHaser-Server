@@ -306,7 +306,8 @@ U15-server-maizuru/
 │           ├── electronApi.ts その API の型 (`ElectronAPI`)。preload と
 │           │                  frontend/src/types/electron.d.ts の両方がこの1ファイルを参照する
 │           │                  ため、片側だけの変更は型エラーになる
-│           ├── backendProcess.ts バックエンドの起動・終了と、roomId の取得
+│           ├── backendProcess.ts バックエンドの起動・見張り・終了と、roomId の取得
+│           ├── backendExit.ts バックエンドが勝手に落ちたとき、起動し直すか諦めるかの判断
 │           └── killTree.ts    プロセスを木ごと落とす (3章)
 │
 ├── packages/
@@ -404,6 +405,13 @@ Windows には POSIX のプロセスグループが無く、`child.kill()` は�
 
 `dev.js` が Vite を pnpm 経由ではなく直接起動しているのも同じ理由 (pnpm/cmd を挟むと
 実体が3階層下に来る)。**新しい子プロセスを足すときは、必ず `killTree` の対象に入れること。**
+
+### バックエンドが落ちたとき・二重に起動したとき
+
+バックエンドが予期せず終了すると、`backendProcess.ts` が起動し直してコントロール画面に案内を出す。
+60秒以内に3回起動し直しても落ちるとき (`decideOnBackendExit`) と、8765 が使われているとき
+(終了コード `EXIT_PORT_IN_USE`。`index.ts` と `backendExit.ts` で同じ値にする) は、理由を出して終了する。
+起動できるアプリは1つだけで、2つ目を起動すると既にある窓が前に出る。
 
 ### 環境変数
 

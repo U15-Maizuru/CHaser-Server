@@ -9,6 +9,16 @@ app.setName('CHaser Server');
 
 const isDev = process.env['NODE_ENV'] === 'development';
 
+// 2つ目を起動しても 8765 は取れず、同じ対戦を操作する窓が増えるだけなので、既にある窓を前に出す
+const isFirstInstance = app.requestSingleInstanceLock();
+if (!isFirstInstance) app.quit();
+app.on('second-instance', () => {
+  for (const key of ['display', 'control']) {
+    const win = getWindow(key);
+    if (win) bringToFront(win);
+  }
+});
+
 const WEB_PREFS = {
   contextIsolation: true,
   nodeIntegration: false,
@@ -89,6 +99,11 @@ function getWindow(key: string): BrowserWindow | null {
   return win && !win.isDestroyed() ? win : null;
 }
 
+function bringToFront(win: BrowserWindow): void {
+  if (win.isMinimized()) win.restore();
+  win.focus();
+}
+
 /**
  * 全画面をキーボードだけで解除できるようにする (ESC で解除 / F11 で入り切り)。
  *
@@ -128,7 +143,7 @@ function cascadedPosition(spec: WindowSpec): { x?: number; y?: number } {
 function createAppWindow(key: string, mode: WindowMode, roomId: string, spec: WindowSpec): void {
   const existing = getWindow(key);
   if (existing) {
-    existing.focus();
+    bringToFront(existing);
     return;
   }
 
@@ -214,6 +229,7 @@ function openMapEditorWindow(roomId: string, mapId: string | null): void {
 }
 
 app.whenReady().then(async () => {
+  if (!isFirstInstance) return;
   if (process.platform === 'darwin') {
     app.dock?.setIcon(DOCK_ICON_PATH);
   }
@@ -262,7 +278,7 @@ app.whenReady().then(async () => {
     return next;
   });
 
-  startBackend(__dirname);
+  startBackend(__dirname, () => getWindow('control'));
 
   // バックエンドが起動してデフォルトルームが作成されるまで待つ
   const roomId = await fetchDefaultRoom();
