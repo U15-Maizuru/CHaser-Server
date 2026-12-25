@@ -769,7 +769,7 @@ ws.onopen = () => {
 |---|---|---|
 | `/api/default-room` | GET | ローカルモード用: `{roomId: "local", ports: [2009, 2010]}` を返す |
 | `/api/display-prefs?room=<id>` | GET | 指定ルームの表示設定 (今はテーマのみ)。**WS を持たない画面のための HTTP 経路** — マップエディタウィンドウは room の対戦状態と無関係にしてあるので、テーマだけをここで一度取りに行く |
-| `/api/programs` | POST | プログラムライブラリへの新規アップロード (.py/.exe/.blch) — 全ルーム共通、`programCatalog.ts`。動かせない .blch は 400 |
+| `/api/programs` | POST | プログラムライブラリへの新規アップロード (.py/.exe/.blch) — 全ルーム共通、`programCatalog.ts`。起動のしかたは拡張子で決まる (`launchOf`)。動かせない .blch は 400 |
 | `/api/programs` | GET | プログラムライブラリの一覧 (`CatalogEntry[]`) |
 | `/api/programs/:id` | PATCH | デモ対象フラグの更新 (`{demoEnabled: boolean}`) |
 | `/api/programs/:id` | DELETE | プログラムライブラリからの削除 |

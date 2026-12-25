@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { CatalogEntry } from '@u15/ws-types';
+import type { CatalogEntry, ProgramType } from '@u15/ws-types';
 import { JsonIndexStore } from './catalog/JsonIndexStore.js';
 import { extractDeclaredName } from './programName.js';
 import { isBlchPath, readBlchFile } from './blch.js';
@@ -21,12 +21,12 @@ export function catalogDir(): string {
 export function listCatalogEntries(): CatalogEntry[] {
   return store.read()
     .filter(e => fs.existsSync(e.programPath))
-    .map(withDeclaredName);
+    .map(hydrate);
 }
 
 export function getCatalogEntry(id: string): CatalogEntry | undefined {
   const entry = store.find(id);
-  return entry && withDeclaredName(entry);
+  return entry && hydrate(entry);
 }
 
 /**
@@ -37,21 +37,37 @@ export function addCatalogEntry(displayName: string, tempPath: string): CatalogE
   const id        = randomUUID();
   const finalPath = path.join(store.dir, `${id}${path.extname(tempPath)}`);
   fs.renameSync(tempPath, finalPath);
-  // Blockly のプログラムは program.js を起動役で動かす (clients/blchProcess.ts)。runtimeCommand は使わない
-  const blch = isBlchPath(finalPath);
 
   const entry: CatalogEntry = {
     id,
     displayName,
     programPath:    finalPath,
-    programType:    blch ? 'blch' : 'python',
-    runtimeCommand: blch ? 'node' : 'python',
+    ...launchOf(finalPath),
     uploadedAt:     Date.now(),
     demoEnabled:    true,
   };
 
   store.add(entry);
-  return withDeclaredName(entry);
+  return hydrate(entry);
+}
+
+/** 拡張子ごとの起動のしかた */
+function launchOf(programPath: string): { programType: ProgramType; runtimeCommand: string } {
+  // Blockly のプログラムは program.js を起動役で動かす (clients/blchProcess.ts)。runtimeCommand は使わない
+  if (isBlchPath(programPath)) return { programType: 'blch', runtimeCommand: 'node' };
+  // 実行ファイルはそれ自身を起動する
+  if (path.extname(programPath).toLowerCase() === '.exe') {
+    return { programType: 'bot', runtimeCommand: programPath };
+  }
+  return { programType: 'python', runtimeCommand: 'python' };
+}
+
+/**
+ * 保存してあるエントリに、ファイルから決まる項目を付ける。起動のしかたも拡張子から
+ * 決め直すので、index.json の programType が拡張子と食い違っていても正しく起動できる。
+ */
+function hydrate(entry: CatalogEntry): CatalogEntry {
+  return withDeclaredName({ ...entry, ...launchOf(entry.programPath) });
 }
 
 /**
