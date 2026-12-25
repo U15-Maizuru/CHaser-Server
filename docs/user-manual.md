@@ -62,7 +62,7 @@ OFF のときは1ゲームだけを行い、そのゲームの結果がそのま
 | OS | ファイル |
 |---|---|
 | Windows 10/11 | `CHaser Server Setup <version>.exe` |
-| macOS (Apple Silicon) | `CHaser Server-<version>-arm64.dmg` |
+| macOS 13 以降 (Apple Silicon) | `CHaser Server-<version>-arm64.dmg` |
 
 **Windows**: ダウンロードした `.exe` をダブルクリックし、ウィザードの指示に従ってください。インストール先フォルダは途中の画面で変更できます。完了するとデスクトップとスタートメニューにショートカットが作られます。
 

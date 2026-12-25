@@ -355,7 +355,7 @@ U15-server-maizuru/
 
 ### 必要ツール
 
-- Node.js v20+
+- Node.js v22.12+
 - pnpm v8+
 - Python 3.8+（クライアントプログラムのテスト用）
 
@@ -372,7 +372,7 @@ pnpm --filter @u15/ws-types build
 pnpm --filter @u15/electron dev
 ```
 
-> **トラブルシューティング**: `pnpm install` で `[ERR_PNPM_IGNORED_BUILDS] Ignored build scripts: electron, esbuild...` という警告が出た場合、`electron` の実行バイナリ (`electron.exe`) がダウンロードされておらず `pnpm --filter @u15/electron dev` や E2E テストが動きません。`pnpm-workspace.yaml` の `allowBuilds` で `electron`/`esbuild` を許可済みですが、初回や pnpm のバージョンアップ後に再度出た場合は `pnpm approve-builds --all` を実行してください。
+> **Electron 本体のダウンロード**: `pnpm install` では入らず、最初に `pnpm dev` か E2E を動かしたときにダウンロードされる。プロキシ経由のネットワークでは、環境変数 `HTTPS_PROXY` に加えて `NODE_USE_ENV_PROXY=1` を設定する (Node の `fetch` は、これが無いとプロキシの設定を見ない)。`[ERR_PNPM_IGNORED_BUILDS]` の警告が出たら、`pnpm-workspace.yaml` の `allowBuilds` にそのパッケージの可否を書く。
 
 ### 残るプロセス (dev の終了処理)
 
@@ -1452,7 +1452,7 @@ pnpm test:e2e
 node apps/electron/test-e2e.mjs
 ```
 
-前提: `apps/electron/node_modules/electron/dist/` の実行ファイル (Windows: `electron.exe`、macOS: `Electron.app`) と `apps/electron/dist/`
+前提: Electron 本体 (無ければ起動時にダウンロードされる。3章) と `apps/electron/dist/`
 (`killTree` を読み込むためビルド済みであること)。ポート 5173 を他プロセスが使用していると
 Vite dev サーバーの起動検知がタイムアウトするため、事前に空けておくこと。
 後始末は `killTree` で木ごと行うため、Vite やバックエンドの残骸は出ない
