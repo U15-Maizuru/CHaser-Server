@@ -183,6 +183,7 @@ U15-server-maizuru/
 │   │       │   │                          (server/local-settings.json)
 │   │       │   └── inlineMap.ts        InlineMapData ⇄ GameMap の相互変換
 │   │       ├── catalog/
+│   │       │   ├── durableJson.ts      JSON を壊さずに保存し、壊れていれば控え (.bak) から復旧する
 │   │       │   └── JsonIndexStore.ts   「ディレクトリ + index.json」で永続化するカタログの土台
 │   │       ├── log/
 │   │       │   └── StableLog.ts        対戦ログ (openGameLog がゲームごとのファイルを開く。書けなくても対戦は止めない)
@@ -1379,7 +1380,7 @@ pnpm --filter @u15/backend test
 | ゲーム進行・判定 | `game/GameLogic.test.ts`, `game/GameSystem.test.ts`, `game/Game.test.ts` |
 | ServerManager の分割クラス | `game/ServerManager.test.ts`, `game/MapManager.test.ts`, `game/SlotManager.test.ts` |
 | ネットワーク | `network/TcpClient.test.ts`, `network/WsServer.test.ts`, `http/router.test.ts` |
-| ルーム・カタログ | `RoomManager.test.ts`, `programCatalog.test.ts`, `programName.test.ts`, `mapCatalog.test.ts`, `libTemplates.test.ts` |
+| ルーム・カタログ | `RoomManager.test.ts`, `programCatalog.test.ts`, `programName.test.ts`, `mapCatalog.test.ts`, `libTemplates.test.ts`, `catalog/durableJson.test.ts` |
 | クライアント | `clients/ProcessClient.test.ts`, `clients/ManualClient.test.ts`, `clients/DemoClient.test.ts` |
 | 大会運営 — 試合グラフの生成 (純関数) | `tournament/bracket.test.ts`, `league.test.ts`, `groupStage.test.ts`, `botStage.test.ts` |
 | 大会運営 — 進行と順位 (純関数) | `tournament/progress.test.ts`, `standings.test.ts`, `qualifiers.test.ts`, `autoPlay.test.ts`, `tournamentFlow.test.ts` |

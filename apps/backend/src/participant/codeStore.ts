@@ -1,6 +1,6 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { randomInt } from 'node:crypto';
+import { readJsonWithBackup, writeJsonWithBackup } from '../catalog/durableJson.js';
 import {
   normalizeParticipantCode, PARTICIPANT_CODE_ALPHABET, PARTICIPANT_CODE_LENGTH, type ParticipantCodeEntry,
 } from '@u15/ws-types';
@@ -64,21 +64,14 @@ export class ParticipantCodeStore {
   }
 
   private load(): void {
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { entries?: unknown };
-      if (Array.isArray(raw.entries)) {
-        // 大会の参加者に発行した行 (tournamentId 付き) は、大会データへ移す前の形の名残なので読まない
-        this.entries = raw.entries.filter(isEntry).filter(e => e.tournamentId === undefined);
-      }
-    } catch {
-      // 無い・壊れているなら空から始める (発行し直せば済む)
-      this.entries = [];
-    }
+    const raw = readJsonWithBackup(this.file, (v): v is { entries: unknown[] } =>
+      typeof v === 'object' && v !== null && Array.isArray((v as { entries?: unknown }).entries));
+    // 大会の参加者に発行した行 (tournamentId 付き) は、大会データへ移す前の形の名残なので読まない
+    this.entries = (raw?.entries ?? []).filter(isEntry).filter(e => e.tournamentId === undefined);
   }
 
   private save(): void {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file, JSON.stringify({ entries: this.entries }, null, 2), 'utf8');
+    writeJsonWithBackup(this.file, { entries: this.entries });
   }
 }
 
