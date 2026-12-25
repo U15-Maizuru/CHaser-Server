@@ -185,7 +185,7 @@ U15-server-maizuru/
 │   │       ├── catalog/
 │   │       │   └── JsonIndexStore.ts   「ディレクトリ + index.json」で永続化するカタログの土台
 │   │       ├── log/
-│   │       │   └── StableLog.ts        対戦ログ (openGameLog がゲームごとのファイルを開く)
+│   │       │   └── StableLog.ts        対戦ログ (openGameLog がゲームごとのファイルを開く。書けなくても対戦は止めない)
 │   │       ├── participant/            参加アプリ (CHaser Client) との通信 (約束2)
 │   │       │   ├── codeStore.ts        練習会の参加コードの発行・取り消し・保存 (server/participant-codes.json)
 │   │       │   ├── ParticipantHub.ts   参加アプリ専用の WebSocket の入口 (/participant)。参加コードごとに1本
