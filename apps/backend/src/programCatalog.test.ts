@@ -101,6 +101,18 @@ describe('programCatalog', () => {
     });
   });
 
+  it('.exe はそれ自身を起動する形で登録し、python と記録されたエントリも読むときに直す', () => {
+    const entry    = addCatalogEntry('bot.exe', makeTempFile('bot.exe'));
+    const expected = { programType: 'bot', runtimeCommand: entry.programPath };
+    expect(entry).toMatchObject(expected);
+
+    const indexPath = path.join(catalogDir(), 'index.json');
+    const raw = JSON.parse(fs.readFileSync(indexPath, 'utf-8')) as Record<string, unknown>[];
+    fs.writeFileSync(indexPath, JSON.stringify(
+      raw.map(e => ({ ...e, programType: 'python', runtimeCommand: 'python' }))));
+    expect(getCatalogEntry(entry.id)).toMatchObject(expected);
+  });
+
   it('setDemoEnabled はデモ対象フラグを更新する', () => {
     const entry = addCatalogEntry('main.py', makeTempFile('main.py'));
     const updated = setDemoEnabled(entry.id, false);

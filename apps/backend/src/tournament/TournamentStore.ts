@@ -6,6 +6,7 @@ import type {
   ParticipantProgram, TournamentDefinition, TournamentMatch, TournamentState, TournamentSummary,
 } from '@u15/ws-types';
 import { BOT_PARTICIPANT_ID, NO_OPERATOR_DECISIONS, needsParticipantCode } from '@u15/ws-types';
+import { writeFileDurable } from '../catalog/durableJson.js';
 import { addCatalogEntry, getCatalogEntry, setDemoEnabled } from '../programCatalog.js';
 import { withSeedOrder } from './seedShuffle.js';
 import { resolveMatches } from './progress.js';
@@ -183,29 +184,17 @@ export function parseState(file: string, id: string): TournamentState | null {
  *
  * 直接上書きすると、書き込みの最中に落ちたとき半端な JSON が残る。読み込み側は
  * 「壊れている → 定義から作り直す」ので、運営が気づかないまま進行が全部消えてしまう。
- * そこで ①一時ファイルへ書き切ってから rename で置き換える (同じフォルダ内の rename は
- * 途中状態が見えない) ②置き換える前の正常な state.json を .bak に控える。
+ * そこで ①一時ファイルへ書き切ってから置き換える (writeFileDurable) ②置き換える前の正常な state.json を .bak に控える。
  */
 export function saveState(state: TournamentState): void {
-  const dir  = dirOf(state.tournamentId);
   const file = statePath(state.tournamentId);
-  const tmp  = `${file}.tmp`;
-  fs.mkdirSync(dir, { recursive: true });
 
   // 壊れた state.json を控えにしてしまうと、良い控えを失う。正常なときだけ控える
   if (parseState(file, state.tournamentId)) {
     try { fs.copyFileSync(file, stateBackupPath(state.tournamentId)); } catch { /* 控えは努力目標 */ }
   }
 
-  const body = JSON.stringify(state, null, 2);
-  try {
-    fs.writeFileSync(tmp, body);
-    fs.renameSync(tmp, file);
-  } catch {
-    // OneDrive 配下などで rename が一時的に拒否されても、保存そのものは失敗させない
-    try { fs.rmSync(tmp, { force: true }); } catch { /* 残っても次の保存で上書きされる */ }
-    fs.writeFileSync(file, body);
-  }
+  writeFileDurable(file, JSON.stringify(state, null, 2));
 }
 
 /**

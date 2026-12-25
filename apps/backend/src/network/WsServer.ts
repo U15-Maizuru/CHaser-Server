@@ -28,6 +28,8 @@ import type {
 export class WsServer {
   private readonly wss: WebSocketServer;
   readonly httpServer: HttpServer;
+  /** 待ち受けに失敗したとき (ポートが使用中など)。未設定なら例外になる */
+  onListenError?: (e: NodeJS.ErrnoException) => void;
 
   private rm: RoomManager | null = null;
   /** join_room 時に追加で流すメッセージの提供元 (大会運営などが登録する) */
@@ -77,6 +79,10 @@ export class WsServer {
       }
     });
 
+    this.httpServer.on('error', (e) => {
+      if (!this.onListenError) throw e;
+      this.onListenError(e);
+    });
     this.httpServer.listen(port);
   }
 

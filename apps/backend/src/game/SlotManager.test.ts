@@ -1,4 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SlotManager } from './SlotManager.js';
 import type { ClientType, ProcessConfig } from '@u15/ws-types';
 
@@ -254,4 +258,97 @@ describe('SlotManager.setPorts', () => {
     expect(statuses[0].state).toBe('ready');
     expect(statuses[1].state).toBe('ready');
   });
+});
+
+describe('開始前に相手が切れたとき', () => {
+  let sm: SlotManager | undefined;
+  let nextPort = 39800;
+  const files: string[] = [];
+
+  afterEach(() => {
+    sm?.shutdown();
+    sm = undefined;
+    for (const f of files.splice(0)) fs.rmSync(f, { force: true });
+  });
+
+  async function makeTcpSlot(): Promise<[SlotManager, number]> {
+    const port = nextPort;
+    nextPort += 2;
+    const m = new SlotManager([port, port + 1]);
+    await m.setClientType(0, 'tcp');
+    await m.setClientType(1, 'cpu');
+    return [m, port];
+  }
+
+  function connect(port: number, name?: string): Promise<net.Socket> {
+    return new Promise((resolve, reject) => {
+      const s = net.connect(port, '127.0.0.1', () => {
+        if (name) s.write(`${name}\r\n`);
+        resolve(s);
+      });
+      s.on('error', reject);
+    });
+  }
+
+  const stateOf = (m: SlotManager) => m.getStatuses()[0].state;
+
+  it('tcp: 準備完了のあとに切れると接続待ちに戻り、つなぎ直せる', async () => {
+    const [m, port] = await makeTcpSlot();
+    sm = m;
+    const first = await connect(port, 'Taro');
+    await vi.waitFor(() => expect(m.allReady()).toBe(true));
+
+    first.destroy();
+    await vi.waitFor(() => expect(stateOf(m)).toBe('waiting'));
+    expect(m.getStatuses()[0].name).toBe('');
+
+    await vi.waitFor(() => connect(port, 'Jiro'));
+    await vi.waitFor(() => expect(m.getStatuses()[0]).toMatchObject({ state: 'ready', name: 'Jiro' }));
+  });
+
+  it('tcp: 名乗る前に切れても、つなぎ直せる', async () => {
+    const [m, port] = await makeTcpSlot();
+    sm = m;
+    const first = await connect(port);
+    await vi.waitFor(() => expect(stateOf(m)).toBe('connected'));
+
+    first.destroy();
+    await vi.waitFor(() => expect(stateOf(m)).toBe('waiting'));
+    await vi.waitFor(() => connect(port, 'Taro'));
+    await vi.waitFor(() => expect(m.allReady()).toBe(true));
+  });
+
+  it('tcp: ゲームが始まったあとの切断では、待ち受けをやり直さない', async () => {
+    const [m, port] = await makeTcpSlot();
+    sm = m;
+    const first = await connect(port, 'Taro');
+    await vi.waitFor(() => expect(m.allReady()).toBe(true));
+    const [client] = m.buildClients();
+
+    first.destroy();
+    await vi.waitFor(() => expect(client.isDisconnected).toBe(true));
+    expect(m.getStatuses()[0]).toMatchObject({ state: 'ready', name: 'Taro' });
+    await expect(connect(port)).rejects.toThrow();
+  });
+
+  it.each([[0, '開始前に終了しました'], [1, 'code 1']])(
+    'process: 名乗ったあと終了コード %i で終わると、理由を出して準備完了を取り消す', async (code, message) => {
+      const [m] = await makeTcpSlot();
+      sm = m;
+      const file = path.join(os.tmpdir(), `u15-slot-${process.pid}-${code}.cjs`);
+      files.push(file);
+      fs.writeFileSync(file, `
+        const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
+        const s = require('net').connect(port, '127.0.0.1', () => s.write('Bot\\r\\n'));
+        setTimeout(() => process.exit(${code}), 200);
+      `);
+      await m.setClientType(0, 'process', {
+        programType: 'python', programPath: file, runtimeCommand: process.execPath,
+      });
+      await vi.waitFor(() => expect(m.allReady()).toBe(true), 5000);
+      await vi.waitFor(() => {
+        expect(stateOf(m)).toBe('waiting');
+        expect(m.getStatuses()[0].error).toContain(message);
+      }, 5000);
+    });
 });

@@ -14,6 +14,9 @@ export class TcpClient extends BaseClient {
   private rxBuf = '';
   private pendingRead: ((line: string | null) => void) | null = null;
   private timeout: number;
+  private closed = false;
+  /** 待ち受けの準備を待っている listen() を終わらせる */
+  private settleListen: (() => void) | null = null;
 
   constructor(timeout = 10_000) {
     super();
@@ -28,9 +31,12 @@ export class TcpClient extends BaseClient {
 
   listen(port: number): Promise<void> {
     return new Promise((resolve, reject) => {
+      this.settleListen = resolve;
       this.server.once('error', reject);
       this.server.listen(port, '0.0.0.0', () => {
         this.server.removeListener('error', reject);
+        // 準備中に close() された。残すと、誰も見ていない待ち受けが次の相手の接続を横取りする
+        if (this.closed) this.server.close();
         resolve();
       });
     });
@@ -68,8 +74,11 @@ export class TcpClient extends BaseClient {
   }
 
   close(): void {
+    this.closed = true;
     this.socket?.destroy();
-    if (this.server.listening) this.server.close();
+    // 待ち受けの準備中 (listening になる前) でも取り消す。始めていなければ何も起きない
+    this.server.close();
+    this.settleListen?.();
   }
 
   forceDisconnect(): void {

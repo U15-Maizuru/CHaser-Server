@@ -39,6 +39,8 @@ interface SlotInfo {
   /** 'app' のときの呼び出し。ゲームごとに作り直す */
   app:           AppClient | null;
   appConfig?:    AppConfig;
+  /** この接続でゲームを始めた。以後の切断は対戦の結果として扱い、繋ぎ直しを待たない */
+  started:       boolean;
   error?:        string;
 }
 
@@ -59,8 +61,8 @@ export class SlotManager extends EventEmitter {
   constructor(ports: [number, number]) {
     super();
     this.slots = [
-      { type: DEFAULT_TYPE, state: 'waiting', name: '', ip: '', port: ports[0], tcp: null, app: null },
-      { type: DEFAULT_TYPE, state: 'waiting', name: '', ip: '', port: ports[1], tcp: null, app: null },
+      { type: DEFAULT_TYPE, state: 'waiting', name: '', ip: '', port: ports[0], tcp: null, app: null, started: false },
+      { type: DEFAULT_TYPE, state: 'waiting', name: '', ip: '', port: ports[1], tcp: null, app: null, started: false },
     ];
     void this.startListening(0);
     void this.startListening(1);
@@ -178,6 +180,7 @@ export class SlotManager extends EventEmitter {
 
   buildClients(): [BaseClient, BaseClient] {
     return this.slots.map((slot, i) => {
+      slot.started = true;
       if (slot.type === 'cpu') {
         const com = new ComClient(i as 0 | 1);
         com.startup();
@@ -266,6 +269,11 @@ export class SlotManager extends EventEmitter {
       this.emitChange();
     });
 
+    tcp.on('disconnected', () => {
+      if (info.tcp !== tcp || info.started) return;
+      this.handleLostBeforeStart(slot);
+    });
+
     // 対戦開始後 (waitForClient() 成立後) に Python プロセスが異常終了した場合、
     // spawnProgram() の catch では拾えないため、ここで受けて管理画面にエラーを表示する。
     if (tcp instanceof ProcessClient) {
@@ -284,6 +292,29 @@ export class SlotManager extends EventEmitter {
         .then(() => ifCurrent(() => markConnected(info, tcp)))
         .catch(() => {});
     }
+  }
+
+  /**
+   * ゲームを始める前に相手が切れた。「準備完了」のまま始めると1手も打てずに負けになるので、
+   * 枠を接続待ちへ戻す。
+   *
+   * 自分でつないでくる相手 (tcp) は、待ち受けをやり直してつなぎ直しを待つ。こちらで起動した
+   * プログラム (process) は、起動のたびに落ちるものを延々と起動し直さないよう、理由を出して止める。
+   */
+  private handleLostBeforeStart(slot: 0 | 1): void {
+    const info = this.slots[slot];
+    if (info.type === 'process' && info.processConfig) {
+      info.state = 'waiting';
+      info.name  = '';
+      info.ip    = '';
+      // 異常終了なら、あとから届く 'crashed' が原因の分かる文面に差し替える
+      info.error ??= 'プログラムが対戦の開始前に終了しました';
+      this.emitChange();
+      return;
+    }
+    disconnect(info);
+    this.emitChange();
+    void this.startListening(slot);
   }
 
   private async spawnProgram(
@@ -366,6 +397,7 @@ function disconnect(info: SlotInfo): void {
   info.tcp   = null;
   info.app?.close();
   info.app   = null;
+  info.started = false;
   info.state = 'waiting';
   info.name  = '';
   info.ip    = '';

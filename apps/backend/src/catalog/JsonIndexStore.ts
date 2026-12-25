@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { readJsonWithBackup, writeJsonWithBackup } from './durableJson.js';
 
 /**
  * 「ディレクトリ + index.json」で永続化するカタログの土台。
@@ -21,24 +22,20 @@ export class JsonIndexStore<T extends { id: string }> {
     this.indexPath = path.join(this.dir, 'index.json');
   }
 
-  /** ディレクトリと空の index.json を用意する (既にあれば何もしない) */
+  /** ディレクトリと空の index.json を用意する (既にあれば、無い場合の控えだけ作る) */
   ensureDir(): void {
     fs.mkdirSync(this.dir, { recursive: true });
     if (!fs.existsSync(this.indexPath)) this.write([]);
+    else if (!fs.existsSync(`${this.indexPath}.bak`)) this.write(this.read());
   }
 
-  /** index.json の中身。読めない・壊れている場合は空として扱い、カタログ自体は壊さない */
+  /** index.json の中身。壊れていれば控えから復旧し、それもできなければ空として扱う */
   read(): T[] {
-    try {
-      return JSON.parse(fs.readFileSync(this.indexPath, 'utf-8')) as T[];
-    } catch {
-      return [];
-    }
+    return readJsonWithBackup(this.indexPath, (v): v is T[] => Array.isArray(v)) ?? [];
   }
 
   write(entries: T[]): void {
-    fs.mkdirSync(this.dir, { recursive: true });
-    fs.writeFileSync(this.indexPath, JSON.stringify(entries, null, 2));
+    writeJsonWithBackup(this.indexPath, entries);
   }
 
   find(id: string): T | undefined {

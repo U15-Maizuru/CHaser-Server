@@ -16,11 +16,21 @@ const WEB_PORTS:  [number, number]  = [13000, 14999];    // 1000ポート = 500�
 // --port で渡すので、番号を人が知る必要は無い)
 const LANE_PORTS: [number, number]  = [12000, 12099];
 
+/** 8765 が使われていたときの終了コード。apps/electron/src/backendExit.ts と同じ値にする */
+const EXIT_PORT_IN_USE = 98;
+
 async function main() {
+  // 1つの操作の失敗で、進行中のほかの対戦や観戦画面まで止めない
+  process.on('unhandledRejection', e => console.error('[backend] 処理されなかった失敗:', e));
+
   ensureDirectories();
   const localIP = getLocalIP();
 
   const ws = new WsServer(PORT);
+  ws.onListenError = (e) => {
+    console.error(`ポート ${PORT} で待ち受けられません:`, e.message);
+    process.exit(e.code === 'EADDRINUSE' ? EXIT_PORT_IN_USE : 1);
+  };
   const rm = new RoomManager(U15_MODE === 'web' ? WEB_PORTS : undefined);
 
   // 参加アプリ (参加コードで繋ぐ参加者の PC) の入口。部屋を作る前に配線する
@@ -71,4 +81,8 @@ async function main() {
   process.on('SIGTERM', shutdown);
 }
 
-main().catch(console.error);
+main().catch((e) => {
+  console.error(e);
+  // 待ち受けていないプロセスを残さず、起動側 (Electron) に失敗を知らせる
+  process.exit(1);
+});

@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import path from 'node:path';
+import { writeFileDurable } from '../catalog/durableJson.js';
 import type { AnnouncementState, DisplayPrefs } from '@u15/ws-types';
 
 /**
@@ -31,7 +31,6 @@ export function loadLocalSettings(filePath: string): Partial<LocalSettings> {
 /** 保存に失敗しても対戦の続行を妨げないよう、握りつぶす */
 export function saveLocalSettings(filePath: string, settings: LocalSettings): void {
   try {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify(settings, null, 2));
+    writeFileDurable(filePath, JSON.stringify(settings, null, 2));
   } catch { /* ignore */ }
 }

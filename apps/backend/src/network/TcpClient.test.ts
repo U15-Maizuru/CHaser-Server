@@ -121,3 +121,21 @@ describe('TcpClient', () => {
     sock.destroy();
   });
 });
+
+describe('待ち受けの準備中の close', () => {
+  it('待ち受けを残さず、すぐ次の待ち受けが同じポートを使える', async () => {
+    const old = new TcpClient(500);
+    const pending = old.listen(TEST_PORT + 1);
+    old.close();
+    const next = new TcpClient(500);
+    await Promise.all([pending, next.listen(TEST_PORT + 1)]);
+
+    const ready = next.waitForClient();
+    const sock  = await connectClient(TEST_PORT + 1);
+    sock.write('Team\n');
+    await ready;
+    expect(next.name).toBe('Team');
+    sock.destroy();
+    next.close();
+  });
+});

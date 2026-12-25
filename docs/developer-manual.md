@@ -183,9 +183,10 @@ U15-server-maizuru/
 │   │       │   │                          (server/local-settings.json)
 │   │       │   └── inlineMap.ts        InlineMapData ⇄ GameMap の相互変換
 │   │       ├── catalog/
+│   │       │   ├── durableJson.ts      JSON を壊さずに保存し、壊れていれば控え (.bak) から復旧する
 │   │       │   └── JsonIndexStore.ts   「ディレクトリ + index.json」で永続化するカタログの土台
 │   │       ├── log/
-│   │       │   └── StableLog.ts        対戦ログ (openGameLog がゲームごとのファイルを開く)
+│   │       │   └── StableLog.ts        対戦ログ (openGameLog がゲームごとのファイルを開く。書けなくても対戦は止めない)
 │   │       ├── participant/            参加アプリ (CHaser Client) との通信 (約束2)
 │   │       │   ├── codeStore.ts        練習会の参加コードの発行・取り消し・保存 (server/participant-codes.json)
 │   │       │   ├── ParticipantHub.ts   参加アプリ専用の WebSocket の入口 (/participant)。参加コードごとに1本
@@ -305,7 +306,8 @@ U15-server-maizuru/
 │           ├── electronApi.ts その API の型 (`ElectronAPI`)。preload と
 │           │                  frontend/src/types/electron.d.ts の両方がこの1ファイルを参照する
 │           │                  ため、片側だけの変更は型エラーになる
-│           ├── backendProcess.ts バックエンドの起動・終了と、roomId の取得
+│           ├── backendProcess.ts バックエンドの起動・見張り・終了と、roomId の取得
+│           ├── backendExit.ts バックエンドが勝手に落ちたとき、起動し直すか諦めるかの判断
 │           └── killTree.ts    プロセスを木ごと落とす (3章)
 │
 ├── packages/
@@ -403,6 +405,13 @@ Windows には POSIX のプロセスグループが無く、`child.kill()` は�
 
 `dev.js` が Vite を pnpm 経由ではなく直接起動しているのも同じ理由 (pnpm/cmd を挟むと
 実体が3階層下に来る)。**新しい子プロセスを足すときは、必ず `killTree` の対象に入れること。**
+
+### バックエンドが落ちたとき・二重に起動したとき
+
+バックエンドが予期せず終了すると、`backendProcess.ts` が起動し直してコントロール画面に案内を出す。
+60秒以内に3回起動し直しても落ちるとき (`decideOnBackendExit`) と、8765 が使われているとき
+(終了コード `EXIT_PORT_IN_USE`。`index.ts` と `backendExit.ts` で同じ値にする) は、理由を出して終了する。
+起動できるアプリは1つだけで、2つ目を起動すると既にある窓が前に出る。
 
 ### 環境変数
 
@@ -558,6 +567,10 @@ shutdown(): void
 `PortPool` が部屋ごとにポートを管理しており、任意ポートへの変更が他部屋との衝突を招く)。
 `SlotManager.setPorts` は実際に値が変わったスロットだけを切断・再 listen するため、
 未変更のスロットや変化のない値を渡した呼び出しは接続中のクライアントに影響しない。
+
+ゲームを始める前に相手が切れたスロットは `waiting` に戻る (`handleLostBeforeStart`)。`tcp` は
+待ち受けをやり直してつなぎ直しを待ち、`process` は起動し直さずに理由を `error` に出す。
+始めたあと (`SlotInfo.started`) の切断は対戦の結果 (`FOULED`) として扱う。
 
 ローカルモードの唯一の room だけ `persistSettings` を true で作られ
 (`RoomManager.createRoom` の第3引数)、表示・BGM/SE・対戦ルール・合間アナウンスの文面を
@@ -765,7 +778,7 @@ ws.onopen = () => {
 |---|---|---|
 | `/api/default-room` | GET | ローカルモード用: `{roomId: "local", ports: [2009, 2010]}` を返す |
 | `/api/display-prefs?room=<id>` | GET | 指定ルームの表示設定 (今はテーマのみ)。**WS を持たない画面のための HTTP 経路** — マップエディタウィンドウは room の対戦状態と無関係にしてあるので、テーマだけをここで一度取りに行く |
-| `/api/programs` | POST | プログラムライブラリへの新規アップロード (.py/.exe/.blch) — 全ルーム共通、`programCatalog.ts`。動かせない .blch は 400 |
+| `/api/programs` | POST | プログラムライブラリへの新規アップロード (.py/.exe/.blch) — 全ルーム共通、`programCatalog.ts`。起動のしかたは拡張子で決まる (`launchOf`)。動かせない .blch は 400 |
 | `/api/programs` | GET | プログラムライブラリの一覧 (`CatalogEntry[]`) |
 | `/api/programs/:id` | PATCH | デモ対象フラグの更新 (`{demoEnabled: boolean}`) |
 | `/api/programs/:id` | DELETE | プログラムライブラリからの削除 |
@@ -1375,7 +1388,7 @@ pnpm --filter @u15/backend test
 | ゲーム進行・判定 | `game/GameLogic.test.ts`, `game/GameSystem.test.ts`, `game/Game.test.ts` |
 | ServerManager の分割クラス | `game/ServerManager.test.ts`, `game/MapManager.test.ts`, `game/SlotManager.test.ts` |
 | ネットワーク | `network/TcpClient.test.ts`, `network/WsServer.test.ts`, `http/router.test.ts` |
-| ルーム・カタログ | `RoomManager.test.ts`, `programCatalog.test.ts`, `programName.test.ts`, `mapCatalog.test.ts`, `libTemplates.test.ts` |
+| ルーム・カタログ | `RoomManager.test.ts`, `programCatalog.test.ts`, `programName.test.ts`, `mapCatalog.test.ts`, `libTemplates.test.ts`, `catalog/durableJson.test.ts` |
 | クライアント | `clients/ProcessClient.test.ts`, `clients/ManualClient.test.ts`, `clients/DemoClient.test.ts` |
 | 大会運営 — 試合グラフの生成 (純関数) | `tournament/bracket.test.ts`, `league.test.ts`, `groupStage.test.ts`, `botStage.test.ts` |
 | 大会運営 — 進行と順位 (純関数) | `tournament/progress.test.ts`, `standings.test.ts`, `qualifiers.test.ts`, `autoPlay.test.ts`, `tournamentFlow.test.ts` |

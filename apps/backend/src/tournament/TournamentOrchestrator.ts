@@ -336,7 +336,8 @@ export class TournamentOrchestrator {
     const b = this.require(roomId);
     for (const lane of b.lanes) {
       if (lane.armedMatchId === null) continue;
-      void managerOf(this.env, lane.roomId)?.requestStart();
+      managerOf(this.env, lane.roomId)?.requestStart()
+        .catch(e => console.error(`[tournament] ${lane.roomId} の開始に失敗しました:`, e));
     }
   }
 
