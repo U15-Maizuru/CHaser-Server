@@ -559,6 +559,10 @@ shutdown(): void
 `SlotManager.setPorts` は実際に値が変わったスロットだけを切断・再 listen するため、
 未変更のスロットや変化のない値を渡した呼び出しは接続中のクライアントに影響しない。
 
+ゲームを始める前に相手が切れたスロットは `waiting` に戻る (`handleLostBeforeStart`)。`tcp` は
+待ち受けをやり直してつなぎ直しを待ち、`process` は起動し直さずに理由を `error` に出す。
+始めたあと (`SlotInfo.started`) の切断は対戦の結果 (`FOULED`) として扱う。
+
 ローカルモードの唯一の room だけ `persistSettings` を true で作られ
 (`RoomManager.createRoom` の第3引数)、表示・BGM/SE・対戦ルール・合間アナウンスの文面を
 `localSettingsStore.ts` 経由で `server/local-settings.json` に保存し、起動時に読み込む。
